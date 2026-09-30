@@ -92,7 +92,7 @@ contains
     endif
     !
     call allocate_grids()
-    KOCmax = max_krylov_size()
+    KOCmax = max(1,lanc_nGFiter)
     !
     if(allocated(KOC_Ops))deallocate(KOC_Ops)
     if(present(Ops))then
@@ -103,6 +103,7 @@ contains
       allocate(KOC_Ops(3))
       KOC_Ops = [character(len=32) :: "cdg","c","g1"]
     endif 
+    call Krylov_check_ops(KOC_Ops)
     !
     !Allocate global KOC variables:
     if(allocated(ed_KOC))   deallocate(ed_KOC)
@@ -157,6 +158,14 @@ contains
       case("nonsu2");stop "KOC_build_Complexity error: ed_mode=normal only."
     end select
     call Krylov_write_coeff("KOC_coeff_"//str(to_lower(op)),iorb,ispin,alanc,blanc)
+    if(norm2<=0d0)then
+      allocate(Kt(Ltimes),Sk(Ltimes),Pnk(KOCmax,Ltimes))
+      Kt=0d0
+      Sk=0d0
+      Pnk=0d0
+      if(MpiMaster)write(LOGfile,*)"WARNING KOC: zero spectral weight for ",trim(op),iorb,ispin
+      return
+    endif
     call Krylov_Build_Complexity(alanc,blanc,Kt,Sk,Ptmp)
     allocate(Pnk(KOCmax,Ltimes))
     Pnk= 0d0
@@ -232,6 +241,7 @@ contains
       allocate(KSC_Ops(3))
       KSC_Ops = [character(len=32) :: "cdg","c","g1"]
     endif 
+    call Krylov_check_ops(KSC_Ops)
     !
     if(allocated(ed_KSC))   deallocate(ed_KSC)
     if(allocated(ed_SSC))   deallocate(ed_SSC)
@@ -345,6 +355,13 @@ contains
              call KSC_AddFromState(op,iorb,ispin,istate,jsector,vvinit,Kt,Sk,Pnk,spectral_weight)
              if(allocated(vvinit))deallocate(vvinit)
           endif
+       case("p")
+          jsector = getCsector(ialfa,ispin,isector)
+          if(jsector/=0)then
+             vvinit = KSC_apply_P_normal(v_state,iorb,ispin,isector,jsector)
+             call KSC_AddFromState(op,iorb,ispin,istate,jsector,vvinit,Kt,Sk,Pnk,spectral_weight)
+             if(allocated(vvinit))deallocate(vvinit)
+          endif
        case("g1")
           jsector = getCDGsector(ialfa,ispin,isector)
           if(jsector/=0)then
@@ -359,7 +376,7 @@ contains
              if(allocated(vvinit))deallocate(vvinit)
           endif
        case default
-          stop "ed_build_krylov_operator: op must be 'cdg', 'c', or 'g1'"
+          stop "KSC_ApplyOp_StateList_normal error: unknown operator"
        end select
        if(allocated(v_state))deallocate(v_state)
     enddo
@@ -494,7 +511,7 @@ contains
     if(weight>0d0)then
       Kt = Kt  + weight*Ktmp
       Sk = Sk  + weight*Stmp
-      Pnk= Pnk + weight*Ptmp
+      Pnk(1:size(Ptmp,1),:)= Pnk(1:size(Ptmp,1),:) + weight*Ptmp
       spectral_weight = spectral_weight + weight
     endif 
     ! call KSC_add_weighted_krylov(weight,Ktmp,Stmp,Ptmp,Kt,Sk,Pnk,spectral_weight)
@@ -535,7 +552,7 @@ contains
     if(weight>0d0)then
       Kt = Kt  + weight*Ktmp
       Sk = Sk  + weight*Stmp
-      Pnk= Pnk + weight*Ptmp
+      Pnk(1:size(Ptmp,1),:)= Pnk(1:size(Ptmp,1),:) + weight*Ptmp
       spectral_weight = spectral_weight + weight
     endif
     ! call KSC_add_weighted_krylov(weight,Ktmp,Stmp,Ptmp,Kt,Sk,Pnk,spectral_weight)
@@ -738,6 +755,22 @@ contains
   !                            AUXILIARY ROUTINES
   !
   !#########################################################################
+  subroutine Krylov_check_ops(Ops)
+    character(len=*),dimension(:),intent(in) :: Ops
+    integer :: ic
+    do ic=1,size(Ops)
+      select case(to_lower(trim(Ops(ic))))
+      case("cdg","c","g1")
+      case("p")
+        if(ed_mode/="normal".OR.Norb/=1.OR..not.ed_use_kanamori)&
+          stop "Krylov P requires ed_mode=normal, Norb=1, ED_USE_KANAMORI=T"
+      case default
+        stop "Krylov error: op must be 'cdg', 'c', 'g1', or 'P'"
+      end select
+    enddo
+  end subroutine Krylov_check_ops
+
+
   subroutine KSC_write()
     character(len=32) :: opname
     integer           :: ic,iorb,ispin
@@ -787,6 +820,9 @@ contains
     write(unit,"(A)")"# Trace files: columns are time, K_OC(t), S_OC(t)."
     write(unit,"(A)")"# Probability files: columns are time, P_1(t), ..., P_Nk(t)."
     write(unit,"(A)")"# Coefficient files: columns are n, alpha_n, beta_n."
+    write(unit,"(A)")"# beta_1=0; beta_n connects chain sites n-2 and n-1 (n>=2)."
+    write(unit,"(A)")"# Liouvillian: [H,O]; P uses the full Liouvillian."
+    write(unit,"(A)")"# P=-U*(n_opposite-shift)*d; shift=1/2 for HFMODE=T, else 0."
     if(allocated(KOC_Ops))then
       do ic=1,size(KOC_Ops)
         write(unit,"(A,I8,A,A)")"# op(",ic,") = ",trim(adjustl(KOC_Ops(ic)))
@@ -806,6 +842,7 @@ contains
     write(unit,"(A)")"# Trace files: columns are time, K(t), S_K(t)."
     write(unit,"(A)")"# Probability files: columns are time, P_1(t), ..., P_Nk(t)."
     write(unit,"(A)")"# Coefficient files: columns are state, sector, weight, n, alpha_n, beta_n."
+    write(unit,"(A)")"# P=-U*(n_opposite-shift)*d; shift=1/2 for HFMODE=T, else 0."
     if(allocated(KSC_Ops))then
       do ic=1,size(KSC_Ops)
         write(unit,"(A,I8,A,A)")"# op(",ic,") = ",trim(adjustl(KSC_Ops(ic)))
@@ -932,6 +969,7 @@ contains
     Z   = zeta_function
     peso= 1d0/zeta_function
     if(finiteT)then
+       peso=0d0
        if(beta*(Ei-Egs) < 200d0)peso = exp(-beta*(Ei-Egs))/zeta_function
     endif
   end function thermal_weight
