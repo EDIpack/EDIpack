@@ -71,6 +71,7 @@ contains
   !A zero seed returns norm2=0 and one zero coefficient pair for the caller
   !to handle. The Hamiltonian cache is owned by this call and cleared on exit.
   !The caller guarantees that state_list contains the T=0 ground-state manifold.
+  !P is dispatched separately: its generator is Q[.,H]Q, not [H,.].
   subroutine KOC_Krylov_Basis_normal(op,iorb,ispin,alanc,blanc,norm2)
     character(len=*),intent(in)        :: op
     integer,intent(in)                 :: iorb,ispin
@@ -81,6 +82,11 @@ contains
     real(8),dimension(:),allocatable   :: atmp,btmp
     real(8)                            :: beta,beta_prev,wnorm
     integer                            :: n,Nlanc,Nmax
+    !
+    if(to_lower(trim(op))=="p")then
+       call KOC_Krylov_Basis_P_normal(iorb,ispin,alanc,blanc,norm2)
+       return
+    endif
     !
     Nmax = max(1,lanc_nGFiter)
     if(allocated(atmp))deallocate(atmp)
@@ -167,7 +173,7 @@ contains
   !Aim: assemble the symmetry blocks of the unnormalized initial operator.
   !For each ground-state sector, include both blocks that act on |GS> and
   !blocks whose transpose acts on |GS>, as required by the operator metric.
-  !cdg raises the selected spin occupation; c and P lower it. g1=d^dagger+d
+  !cdg raises the selected spin occupation; c lowers it. g1=d^dagger+d
   !contains both sets. Repeated sector pairs from degenerate states are added
   !only once. Because H preserves the sector labels, commutators remain within
   !these rectangular blocks throughout Lanczos. O replaces any previous seed.
@@ -193,7 +199,7 @@ contains
           lsector = isector
           rsector = getCsector(ialfa,ispin,isector)
           if(rsector/=0)call koc_append_seed_block("cdg",iorb,ispin,lsector,rsector,O)
-       case("c","p")
+       case("c")
           lsector = getCsector(ialfa,ispin,isector)
           rsector = isector
           if(lsector/=0)call koc_append_seed_block(op,iorb,ispin,lsector,rsector,O)
@@ -223,7 +229,7 @@ contains
   !and subtraction with OpTol. Hamiltonians are retrieved from the per-basis
   !cache as caller-owned copies; local deletion leaves the cache intact.
   !A is unchanged, while LA replaces its previous contents and retains the
-  !same sector pairs. This full commutator also governs the P channel.
+  !same sector pairs. The P helper negates and projects this full commutator.
   subroutine KOC_apply_liouvillian_normal(A,LA)
     type(koc_vector_normal),intent(in) :: A
     type(koc_vector_normal)            :: LA
@@ -406,8 +412,8 @@ contains
   end subroutine koc_append_seed_block
 
   !Aim: dispatch a single symmetry block to its explicit operator constructor.
-  !cdg, c, and P select the creation, annihilation, and correlation-generator
-  !matrices, respectively; names are case-insensitive. g1 is assembled by the
+  !cdg and c select creation and annihilation; names are case-insensitive.
+  !Projected P is constructed by its own seed routine. g1 is assembled by the
   !seed builder from separate cdg and c blocks rather than dispatched here.
   !Omat is replaced by a matrix with rows in lsector and columns in rsector.
   subroutine KOC_build_operator_block(op,iorb,ispin,lsector,rsector,Omat)
@@ -420,8 +426,6 @@ contains
        call KOC_build_operator_cdg_block(iorb,ispin,lsector,rsector,Omat)
     case("c")
        call KOC_build_operator_c_block(iorb,ispin,lsector,rsector,Omat)
-    case("p")
-       call KOC_build_operator_P_block(iorb,ispin,lsector,rsector,Omat)
     case default
        stop "KOC_build_operator_block error: unknown operator"
     end select
@@ -537,19 +541,166 @@ contains
   end subroutine KOC_build_operator_c_block
 
 
-  !Aim: construct the sparse correlation-generator block P_(qLeft,qRight).
-  !P_sigma=[H_int,d_sigma]=-U*(n_opposite-shift)*d_sigma, with shift=1/2
-  !for HFMODE=T and zero otherwise. U is the solver's Uloc_internal.
-  !Each column is a Fock state in rsector; an occupied impurity spin-orbital
-  !is annihilated and mapped to a row in lsector with its fermionic sign,
-  !multiplied by -U*(n_opposite-shift). The phonon index is unchanged.
-  !This independent constructor keeps the P and c channel definitions explicit.
-  !Omat replaces any previous matrix and has shape (Dim(lsector),Dim(rsector)).
-  !The P definition currently supports the single-orbital Kanamori interaction.
-  subroutine KOC_build_operator_P_block(iorb,ispin,lsector,rsector,Omat)
+  !Aim: build the self-energy chain, not the full correlator of [H_int,d].
+  !Use F=U*(n_opposite-<n_opposite>)*d and C=Q D Q, D A=[A,H].
+  !Pi projects onto all impurity/bath annihilators and Q=1-Pi. The metric
+  !is the same stationary T=0 anticommutator metric as ordinary KOC.
+  !norm2=(F|F); the physical self-energy prefactor is lambda^2=2*norm2.
+  !Lanczos storage/termination match ordinary KOC. All sparse vectors and
+  !cached Hamiltonians belong to this call and are deleted on either exit.
+  subroutine KOC_Krylov_Basis_P_normal(iorb,ispin,alanc,blanc,norm2)
+    integer,intent(in) :: iorb,ispin
+    real(8),allocatable :: alanc(:),blanc(:)
+    real(8) :: norm2,beta,wnorm
+    real(8),allocatable :: atmp(:),btmp(:)
+    type(koc_vector_normal) :: qcurr,qprev,w
+    type(koc_vector_normal),allocatable :: onebody(:)
+    integer :: n,nmax,nlanc,k
+    if(Nph/=0)stop "Projected P self-energy currently requires Nph=0"
+    call KOC_init_hamiltonian_cache()
+    call KOC_build_seed_P_normal(iorb,ispin,qcurr,onebody)
+    norm2=KOC_inner_product_normal(qcurr,qcurr)
+    nmax=max(1,lanc_nGFiter)
+    allocate(atmp(nmax),btmp(nmax))
+    atmp=0d0
+    btmp=0d0
+    nlanc=1
+    if(norm2>0d0)then
+       call KOC_scale_vector(1d0/sqrt(norm2),qcurr)
+       do n=1,nmax
+          call KOC_apply_liouvillian_P_normal(qcurr,onebody,w)
+          atmp(n)=KOC_inner_product_normal(qcurr,w)
+          call KOC_axpy_vector(-atmp(n),qcurr,w)
+          if(n>1)call KOC_axpy_vector(-btmp(n),qprev,w)
+          call KOC_project_P_normal(w,onebody)
+          wnorm=KOC_inner_product_normal(w,w)
+          nlanc=n
+          if(wnorm<=1d-24.OR.n==nmax)exit
+          beta=sqrt(wnorm)
+          btmp(n+1)=beta
+          call KOC_copy_vector(qcurr,qprev)
+          call KOC_copy_vector(w,qcurr)
+          call KOC_scale_vector(1d0/beta,qcurr)
+          call KOC_delete_vector(w)
+       enddo
+    endif
+    allocate(alanc(nlanc),blanc(nlanc))
+    alanc=atmp(1:nlanc)
+    blanc=btmp(1:nlanc)
+    call KOC_delete_vector(qcurr)
+    call KOC_delete_vector(qprev)
+    call KOC_delete_vector(w)
+    do k=1,size(onebody)
+       call KOC_delete_vector(onebody(k))
+    enddo
+    deallocate(onebody,atmp,btmp)
+    call KOC_clear_hamiltonian_cache()
+  end subroutine KOC_Krylov_Basis_P_normal
+
+
+  !Aim: assemble F and an orthonormal basis e_k=sqrt(2)*a_k of the
+  !physical one-body subspace, including every bath orbital of this spin.
+  !All vectors share the annihilation seed's sector pairs and ordering so
+  !sparse axpy operations implement operator-space projection directly.
+  !The opposite-spin mean is evaluated in the same equal-weight GS ensemble
+  !as the metric, not taken from possibly stale global observable arrays.
+  !HFMODE changes the Hartree term, but not this centered fluctuation seed.
+  subroutine KOC_build_seed_P_normal(iorb,ispin,O,onebody)
+    integer,intent(in) :: iorb,ispin
+    type(koc_vector_normal) :: O
+    type(koc_vector_normal),allocatable :: onebody(:)
+    type(koc_vector_normal) :: seed
+    type(sector) :: sectorI
+    real(8),allocatable :: gs(:)
+    real(8) :: nbar
+    integer :: istate,isector,i,i_el,bits,k,ib
+    integer :: Indices(2*Ns_Ud)
+    if(Norb/=1.OR..not.ed_use_kanamori)stop "Projected P requires single-orbital Kanamori"
+    if(state_list%size<1)stop "Projected P requires ground states"
+    nbar=0d0
+    do istate=1,state_list%size
+       isector=es_return_sector(state_list,istate)
+       gs=es_return_dvec(state_list,istate)
+       call build_sector(isector,sectorI)
+       do i=1,sectorI%Dim
+          i_el=mod(i-1,sectorI%DimEl)+1
+          call state2indices(i_el,[sectorI%DimUps,sectorI%DimDws],Indices)
+          bits=sectorI%H(3-ispin)%map(Indices(3-ispin))
+          if(btest(bits,0))nbar=nbar+gs(i)**2
+       enddo
+       call delete_sector(sectorI)
+       deallocate(gs)
+    enddo
+    nbar=nbar/dble(state_list%size)
+    call KOC_build_seed_normal("c",iorb,ispin,seed)
+    call KOC_copy_vector(seed,O)
+    allocate(onebody(Nbath+1))
+    call KOC_copy_vector(seed,onebody(1))
+    call KOC_scale_vector(sqrt(2d0),onebody(1))
+    do ib=1,size(O%block)
+       call KOC_build_operator_P_block(iorb,ispin,O%block(ib)%left_sector, &
+            O%block(ib)%right_sector,O%block(ib)%mat,nbar)
+    enddo
+    do k=1,Nbath
+       call KOC_copy_vector(seed,onebody(k+1))
+       do ib=1,size(seed%block)
+          call KOC_build_operator_bath_block(k,ispin,seed%block(ib)%left_sector, &
+               seed%block(ib)%right_sector,onebody(k+1)%block(ib)%mat)
+       enddo
+       call KOC_scale_vector(sqrt(2d0),onebody(k+1))
+    enddo
+    call KOC_project_P_normal(O,onebody)
+    call KOC_delete_vector(seed)
+  end subroutine KOC_build_seed_P_normal
+
+
+  !Aim: remove the physical one-body part of an operator, A <- Q A.
+  !The canonical anticommutation relations give (e_i|e_j)=delta_ij for
+  !e_i=sqrt(2)*a_i even in the correlated GS ensemble. Compute all overlaps
+  !before subtraction: Pi A=sum_i e_i*(e_i|A). This is an operator-space
+  !projection, not a projection of many-body states or symmetry sectors.
+  subroutine KOC_project_P_normal(A,onebody)
+    type(koc_vector_normal) :: A
+    type(koc_vector_normal),intent(in) :: onebody(:)
+    real(8) :: overlap(size(onebody))
+    integer :: k
+    do k=1,size(onebody)
+       overlap(k)=KOC_inner_product_normal(onebody(k),A)
+    enddo
+    do k=1,size(onebody)
+       call KOC_axpy_vector(-overlap(k),onebody(k),A)
+    enddo
+  end subroutine KOC_project_P_normal
+
+
+  !Aim: apply the irreducible generator C=Q D Q without forming its matrix.
+  !Project a private copy of A, compute the cached full commutator [H,QA],
+  !negate it to obtain D QA=[QA,H], then project again. Both projections
+  !are required by the definition; the final one prevents a return to the
+  !impurity/bath subspace that would otherwise regenerate Dyson feedback.
+  !A is unchanged and CA owns its independently allocated sparse blocks.
+  subroutine KOC_apply_liouvillian_P_normal(A,onebody,CA)
+    type(koc_vector_normal),intent(in) :: A,onebody(:)
+    type(koc_vector_normal) :: CA,tmp
+    call KOC_copy_vector(A,tmp)
+    call KOC_project_P_normal(tmp,onebody)
+    call KOC_apply_liouvillian_normal(tmp,CA)
+    call KOC_scale_vector(-1d0,CA)
+    call KOC_project_P_normal(CA,onebody)
+    call KOC_delete_vector(tmp)
+  end subroutine KOC_apply_liouvillian_P_normal
+
+
+  !Aim: construct the centered fluctuation F=U*(n_opposite-nbar)*d.
+  !The independent sparse constructor retains the P channel name, but its
+  !seed is now -Q[H_int,d]. Each annihilation entry includes its fermionic
+  !sign and the centered occupation factor. The supplied nbar belongs to
+  !the stationary GS ensemble; no HFMODE shift remains after centering.
+  subroutine KOC_build_operator_P_block(iorb,ispin,lsector,rsector,Omat,nbar)
     integer,intent(in)                    :: iorb,ispin,lsector,rsector
     type(sparse_matrix_csr),intent(inout) :: Omat
     type(sector)                          :: sectorI,sectorJ
+    real(8),intent(in)                    :: nbar
     real(8)                               :: sgn
     integer                               :: ialfa,ibeta,ipos
     integer                               :: i,j,r,iph,i_el,j_el
@@ -557,7 +708,6 @@ contains
     integer,dimension(2,Ns_Orb)           :: Nud
     integer,dimension(2)                  :: Iud
     !
-    if(Norb/=1.OR..not.ed_use_kanamori)stop "Krylov P requires the single-orbital Kanamori interaction"
     if(Omat%status)call sp_delete_matrix(Omat)
     call sp_init_matrix(Omat,getDim(lsector),getDim(rsector))
     !
@@ -582,7 +732,7 @@ contains
        nud(2,:) = Bdecomp(iud(2),Ns_Orb)
        if(Nud(ispin,ipos)/=1)cycle
        call c(ipos,iud(ispin),r,sgn)
-       sgn = sgn*P_factor_normal(iorb,Nud(3-ispin,ipos))
+       sgn=sgn*Uloc_internal(iorb)*(dble(Nud(3-ispin,ipos))-nbar)
        Jndices        = Indices
        Jndices(ibeta) = binary_search(sectorJ%H(ibeta)%map,r)
        call indices2state(Jndices,[sectorJ%DimUps,sectorJ%DimDws],j_el)
@@ -594,12 +744,117 @@ contains
     call delete_sector(sectorJ)
   end subroutine KOC_build_operator_P_block
 
+  !Aim: construct one physical bath annihilator for the P projector.
+  !Use getBathStride to locate the bath fermion in the single-orbital Fock
+  !map for all supported bath layouts. Keep the same sector labels and
+  !phonon index as the impurity annihilator; only the annihilated position
+  !changes. Canonical normalization sqrt(2) is applied by the seed builder.
+  subroutine KOC_build_operator_bath_block(ibath,ispin,lsector,rsector,Omat)
+    integer,intent(in)                    :: ibath,ispin,lsector,rsector
+    type(sparse_matrix_csr),intent(inout) :: Omat
+    type(sector)                          :: sectorI,sectorJ
+    real(8)                               :: sgn
+    integer                               :: ialfa,ibeta,ipos
+    integer                               :: i,j,r,iph,i_el,j_el
+    integer,dimension(2*Ns_Ud)            :: Indices,Jndices
+    integer,dimension(2,Ns_Orb)           :: Nud
+    integer,dimension(2)                  :: Iud
+    !
+    if(Omat%status)call sp_delete_matrix(Omat)
+    call sp_init_matrix(Omat,getDim(lsector),getDim(rsector))
+    !
+    ialfa=1
+    ipos=getBathStride(1,ibath)
+    ibeta = ialfa + (ispin-1)*Ns_Ud
+    !
+    call build_sector(rsector,sectorI)
+    call build_sector(lsector,sectorJ)
+    do i=1,sectorI%Dim
+       iph  = (i-1)/(sectorI%DimEl) + 1
+       i_el = mod(i-1,sectorI%DimEl) + 1
+       call state2indices(i_el,[sectorI%DimUps,sectorI%DimDws],Indices)
+       iud(1)   = sectorI%H(ialfa)%map(Indices(ialfa))
+       iud(2)   = sectorI%H(ialfa+Ns_Ud)%map(Indices(ialfa+Ns_Ud))
+       nud(1,:) = Bdecomp(iud(1),Ns_Orb)
+       nud(2,:) = Bdecomp(iud(2),Ns_Orb)
+       if(Nud(ispin,ipos)/=1)cycle
+       call c(ipos,iud(ispin),r,sgn)
+       Jndices        = Indices
+       Jndices(ibeta) = binary_search(sectorJ%H(ibeta)%map,r)
+       call indices2state(Jndices,[sectorJ%DimUps,sectorJ%DimDws],j_el)
+       j = j_el + (iph-1)*sectorJ%DimEl
+       if(abs(sgn)>OpTol)call sp_insert_element(Omat,sgn,j,i)
+    enddo
+    !
+    call delete_sector(sectorI)
+    call delete_sector(sectorJ)
+  end subroutine KOC_build_operator_bath_block
+
+
+  !Retained reference: ordinary, unprojected P=[H_int,d] constructor.
+!  !Aim: construct the sparse correlation-generator block P_(qLeft,qRight).
+!  !P_sigma=[H_int,d_sigma]=-U*(n_opposite-shift)*d_sigma, with shift=1/2
+!  !for HFMODE=T and zero otherwise. U is the solver's Uloc_internal.
+!  !Each column is a Fock state in rsector; an occupied impurity spin-orbital
+!  !is annihilated and mapped to a row in lsector with its fermionic sign,
+!  !multiplied by -U*(n_opposite-shift). The phonon index is unchanged.
+!  !This independent constructor keeps the P and c channel definitions explicit.
+!  !Omat replaces any previous matrix and has shape (Dim(lsector),Dim(rsector)).
+!  !The P definition currently supports the single-orbital Kanamori interaction.
+!  subroutine KOC_build_operator_P_block_unprojected(iorb,ispin,lsector,rsector,Omat)
+!    integer,intent(in)                    :: iorb,ispin,lsector,rsector
+!    type(sparse_matrix_csr),intent(inout) :: Omat
+!    type(sector)                          :: sectorI,sectorJ
+!    real(8)                               :: sgn
+!    integer                               :: ialfa,ibeta,ipos
+!    integer                               :: i,j,r,iph,i_el,j_el
+!    integer,dimension(2*Ns_Ud)            :: Indices,Jndices
+!    integer,dimension(2,Ns_Orb)           :: Nud
+!    integer,dimension(2)                  :: Iud
+!    !
+!    if(Norb/=1.OR..not.ed_use_kanamori)stop "Krylov P requires the single-orbital Kanamori interaction"
+!    if(Omat%status)call sp_delete_matrix(Omat)
+!    call sp_init_matrix(Omat,getDim(lsector),getDim(rsector))
+!    !
+!    if(ed_total_ud)then
+!       ialfa = 1
+!       ipos  = iorb
+!    else
+!       ialfa = iorb
+!       ipos  = 1
+!    endif
+!    ibeta = ialfa + (ispin-1)*Ns_Ud
+!    !
+!    call build_sector(rsector,sectorI)
+!    call build_sector(lsector,sectorJ)
+!    do i=1,sectorI%Dim
+!       iph  = (i-1)/(sectorI%DimEl) + 1
+!       i_el = mod(i-1,sectorI%DimEl) + 1
+!       call state2indices(i_el,[sectorI%DimUps,sectorI%DimDws],Indices)
+!       iud(1)   = sectorI%H(ialfa)%map(Indices(ialfa))
+!       iud(2)   = sectorI%H(ialfa+Ns_Ud)%map(Indices(ialfa+Ns_Ud))
+!       nud(1,:) = Bdecomp(iud(1),Ns_Orb)
+!       nud(2,:) = Bdecomp(iud(2),Ns_Orb)
+!       if(Nud(ispin,ipos)/=1)cycle
+!       call c(ipos,iud(ispin),r,sgn)
+!       sgn = sgn*P_factor_normal(iorb,Nud(3-ispin,ipos))
+!       Jndices        = Indices
+!       Jndices(ibeta) = binary_search(sectorJ%H(ibeta)%map,r)
+!       call indices2state(Jndices,[sectorJ%DimUps,sectorJ%DimDws],j_el)
+!       j = j_el + (iph-1)*sectorJ%DimEl
+!       if(abs(sgn)>OpTol)call sp_insert_element(Omat,sgn,j,i)
+!    enddo
+!    !
+!    call delete_sector(sectorI)
+!    call delete_sector(sectorJ)
+!  end subroutine KOC_build_operator_P_block_unprojected
+
 
   !Aim: give the occupation-dependent coefficient multiplying d_sigma in P.
   !For an opposite-spin occupation of zero or one, return -U*(n_opposite-h),
   !where h=1/2 for the Hartree-shifted interaction and h=0 for the bare one.
-  !Using this factor in both KSC and KOC ensures the same P_sigma=[H_int,d_sigma]
-  !definition and excludes the chemical-potential and bath terms from P.
+  !This is the ordinary KSC P_sigma=[H_int,d_sigma] definition. Projected
+  !KOC P instead uses the centered F and does not call this helper.
   function P_factor_normal(iorb,nopposite) result(factor)
     integer,intent(in) :: iorb,nopposite
     real(8)            :: factor,shift
@@ -613,7 +868,7 @@ contains
   !Aim: form the initial KSC vector P_sigma|V> in the annihilation sector.
   !Weight each Fock component of V by -U*(n_opposite-shift), then apply the
   !existing d_sigma action. Since n_opposite commutes with d_sigma this is
-  !exactly P_sigma=[H_int,d_sigma], with the same convention as the KOC block.
+  !exactly P_sigma=[H_int,d_sigma], distinct from the centered KOC seed F.
   !V is unchanged; OV is a newly allocated, unnormalized vector in jsector.
   !The caller chooses jsector=getCsector(...,isector); apply_op_C handles the
   !fermionic signs and the existing master/non-master vector convention.

@@ -157,7 +157,11 @@ contains
       case("superc");stop "KOC_build_Complexity error: ed_mode=normal only."
       case("nonsu2");stop "KOC_build_Complexity error: ed_mode=normal only."
     end select
-    call Krylov_write_coeff("KOC_coeff_"//str(to_lower(op)),iorb,ispin,alanc,blanc)
+    if(to_lower(trim(op))=="p")then
+       call Krylov_write_coeff("KOC_coeff_"//str(to_lower(op)),iorb,ispin,alanc,blanc,2d0*norm2)
+    else
+       call Krylov_write_coeff("KOC_coeff_"//str(to_lower(op)),iorb,ispin,alanc,blanc)
+    endif
     if(norm2<=0d0)then
       allocate(Kt(Ltimes),Sk(Ltimes),Pnk(KOCmax,Ltimes))
       Kt=0d0
@@ -821,8 +825,8 @@ contains
     write(unit,"(A)")"# Probability files: columns are time, P_1(t), ..., P_Nk(t)."
     write(unit,"(A)")"# Coefficient files: columns are n, alpha_n, beta_n."
     write(unit,"(A)")"# beta_1=0; beta_n connects chain sites n-2 and n-1 (n>=2)."
-    write(unit,"(A)")"# Liouvillian: [H,O]; P uses the full Liouvillian."
-    write(unit,"(A)")"# P=-U*(n_opposite-shift)*d; shift=1/2 for HFMODE=T, else 0."
+    write(unit,"(A)")"# Liouvillian: [H,O]; projected P uses Q[O,H]Q."
+    write(unit,"(A)")"# P seed: F=U*(n_opposite-<n_opposite>)*d. Q removes impurity/bath annihilators."
     if(allocated(KOC_Ops))then
       do ic=1,size(KOC_Ops)
         write(unit,"(A,I8,A,A)")"# op(",ic,") = ",trim(adjustl(KOC_Ops(ic)))
@@ -870,15 +874,22 @@ contains
   end subroutine Krylov_write_trace
 
 
-  subroutine Krylov_write_coeff(prefix,iorb,ispin,alanc,blanc)
+  !Projected P also records lambda^2, the prefactor of its boundary resolvent.
+  !Numeric columns and other channels retain their existing file format.
+  subroutine Krylov_write_coeff(prefix,iorb,ispin,alanc,blanc,lambda2)
     character(len=*),intent(in)     :: prefix
     integer,intent(in)              :: iorb,ispin
     real(8),dimension(:),intent(in) :: alanc,blanc
+    real(8),optional,intent(in)     :: lambda2
     character(len=256)              :: file
     integer                         :: unit,in
     file = trim(prefix)//"_l"//reg(str(iorb))//"_s"//reg(str(ispin))//reg(ed_file_suffix)//".ed"
     open(free_unit(unit),file=file)
     write(unit,"(A)")"# n alpha_n beta_n"
+    if(present(lambda2))then
+       write(unit,"(A)")"# Projected P: Sigma_dyn(z)=lambda2*[(z-T)^(-1)]_00; D=[O,H]."
+       write(unit,"(A,ES24.16)")"# lambda2 = ",lambda2
+    endif
     do in=1,size(alanc)
       write(unit,"(I8,2ES24.16)")in,alanc(in),blanc(in)
     enddo
