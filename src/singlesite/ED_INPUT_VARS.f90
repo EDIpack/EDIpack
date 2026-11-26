@@ -417,10 +417,10 @@ MODULE ED_INPUT_VARS
   !
   integer              :: cg_Weight         !
   !Weight assigned to the imaginary frequency data points in the calculation of the :math:`\chi^{2}`
-  ! * :code:`0` : :math:`1`
-  ! * :code:`1` : :math:`\frac{1}{n}`
-  ! * :code:`2` : :math:`\frac{1}{\omega_{n}}`
-  ! :Default cg_Weight:`0`
+  ! * :code:`1` : :math:`1`
+  ! * :code:`2` : :math:`\frac{1}{n}`
+  ! * :code:`3` : :math:`\frac{1}{\omega_{n}}`
+  ! :Default cg_Weight:`1`
   !
   integer              :: cg_pow            !
   !Power exponent in the :math:`\chi^{2}` , according to 
@@ -601,7 +601,12 @@ contains
     if (NBATH==0) bath_type = "hybrid"
     !
     !
-    allocate(Uloc_(Norb)) !#TODO: put me back!
+    if(allocated(Uloc_) .and. size(Uloc_) /= Norb)then
+      deallocate(Uloc_)
+      allocate(Uloc_(Norb))
+    elseif(.not.allocated(Uloc_))then 
+      allocate(Uloc_(Norb))
+    endif
     call parse_input_variable(uloc_,"ULOC",INPUTunit,default=(/( 2d0,i=1,Norb )/),comment="Values of the local interaction per orbital (Norb)")
     Uloc=0.d0 
     Uloc(1:Norb)=Uloc_
@@ -880,8 +885,6 @@ contains
     call substring_delete(umatrix_file,".ed")
     !
     !
-    !final cleanups
-    deallocate(Uloc_)
   end subroutine ed_read_input
 
   subroutine ed_update_input(name,vals)
