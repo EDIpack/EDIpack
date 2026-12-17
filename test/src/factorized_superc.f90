@@ -10,7 +10,8 @@ program factorized_superc
   USE ED_VARS_GLOBAL, only: getBathStride
   USE ED_CUT
   USE ED_BLOCKS
-  USE ED_OPERATORS, only: Hleft,Hright,init_operators,delete_operators
+  USE ED_OPERATORS, only: Hleft,Hright,init_operators,delete_operators,&
+       factorL=>A,factorR=>B,Target,Nterms
   USE ED_OPERATORS_SUPERC
   implicit none
   character(8),parameter  :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
@@ -88,12 +89,36 @@ program factorized_superc
            do ic=1,size(cuts)
               call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
               if(ic==2.and.nl==Norb)error stop "degenerate balanced cut"
-              call check_rows()
+              call check_rows(.true.)
               checks = checks+1
            enddo
            call check_direct()
            if(abs(getSz(isector))==1)call check_elements()
            call sp_delete_matrix(spH0)
+           if(fixture==0)then
+              do ic=1,size(cuts)
+                 call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
+                 ! Limit only the global reference to internal links.
+                 call set_links(nl)
+                 call ed_buildH_superc_main(a)
+                 call set_links(Ns)
+                 call check_rows(.false.)
+                 call sp_delete_matrix(spH0)
+                 checks = checks+1
+              enddo
+              call set_links(Norb)
+           endif
+           ! Test the full Hamiltonian, including inter-block hopping.
+           call set_links(Ns)
+           call ed_buildH_superc_main(a)
+           do ic=1,size(cuts)
+              call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
+              call check_rows(.true.)
+              checks = checks+1
+           enddo
+           call check_direct()
+           call sp_delete_matrix(spH0)
+           call set_links(Norb)
            call delete_sector(Hsector)
         enddo
         print '(a8,i2,4es13.4)',bath_type,fixture,err,raw,residual
@@ -111,6 +136,35 @@ program factorized_superc
   enddo
   print *, "sector/cut checks",checks
 contains
+  subroutine set_links(last)
+    integer,intent(in) :: last
+    integer            :: j,t,site
+    real(8)            :: v
+    !
+    do t=1,Nbath
+       do j=1,Norb
+          select case(bath_type)
+          case("normal")
+             site = Norb+(j-1)*Nbath+t
+          case("hybrid")
+             site = Norb+t
+          case default
+             site = Norb*t+j
+          end select
+          v = (-1)**(t+j)*(10*t+j)/32d0
+          if(site>last.or.(j==2.and.t==2))v = 0d0
+          select case(bath_type)
+          case("normal","hybrid")
+             dmft_bath%v(1,j,t) = v
+          case("replica")
+             if(j==1)dmft_bath%item(t)%v = v
+          case("general")
+             dmft_bath%item(t)%vg(j) = v
+          end select
+       enddo
+    enddo
+  end subroutine set_links
+
   subroutine prepare_bath()
     integer :: m
     if(replicated)then
@@ -142,14 +196,16 @@ contains
     endif
   end subroutine prepare_bath
 
-  subroutine check_rows()
-    integer    :: lookup(0:2**Nlevels-1),perm(n),phase(n),touched(3*n)
-    integer    :: i,j,l,r,k,u,d,m,f,g,h,nt
+  subroutine check_rows(cross)
+    logical,intent(in) :: cross
+    integer    :: lookup(0:2**Nlevels-1),perm(n),phase(n),touched(3*n+4*Norb*Nbath)
+    integer    :: i,j,l,r,k,u,d,m,f,g,h,nt,q,it,jl,jr
     complex(8) :: diff(n)
     !
     call build_blocks(isector,nl,nr,blocks)
     call init_operators(blocks,Norb,ed_mode)
     call build_local_operators_superc(blocks,nl,nr)
+    if(cross)call build_hybridization_operators_superc(blocks,nl,nr)
     lookup = 0
     lookup(Hsector%H(1)%map) = [(i,i=1,n)]
     perm = 0
@@ -207,6 +263,24 @@ contains
                     touched(nt) = h
                  enddo
                end associate
+               ! Incoming factors have rows in k and columns in q.
+               do q=1,size(blocks)
+                  do it=1,Nterms
+                     if(Target(it,q)/=k)cycle
+                     if(.not.factorL(it,q)%status)cycle
+                     associate(x=>factorL(it,q)%row(l),y=>factorR(it,q)%row(r))
+                       do jl=1,x%size
+                          do jr=1,y%size
+                             g = blocks(q)%Offset+x%cols(jl)+(y%cols(jr)-1)*blocks(q)%DimLeft
+                             h = perm(g)
+                             diff(h) = diff(h)+phase(f)*phase(g)*x%cvals(jl)*y%cvals(jr)
+                             nt = nt+1
+                             touched(nt) = h
+                          enddo
+                       enddo
+                     end associate
+                  enddo
+               enddo
                do j=1,nt
                   h = touched(j)
                   err(ic) = max(err(ic),abs(diff(h)))

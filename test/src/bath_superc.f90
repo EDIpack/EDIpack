@@ -61,7 +61,7 @@ program bath_superc
               call delete_blocks(blocks)
            enddo
            deallocate(getSz,getDim,getBathStride)
-           if(allocated(dmft_bath%e))deallocate(dmft_bath%e,dmft_bath%d)
+           if(allocated(dmft_bath%e))deallocate(dmft_bath%e,dmft_bath%d,dmft_bath%v)
            if(allocated(dmft_bath%item))then
               deallocate(dmft_bath%item)
               call deallocate_Hreplica()
@@ -80,6 +80,7 @@ contains
     if(Nbath==0)return
     select case(bath_type)
     case("normal","hybrid")
+       allocate(dmft_bath%v(1,Norb,Nbath),source=0d0)
        allocate(dmft_bath%e(1,n,Nbath),dmft_bath%d(1,n,Nbath))
        do p=1,Nbath
           do a=1,Norb
@@ -102,6 +103,8 @@ contains
        allocate(dmft_bath%item(Nbath))
        do p=1,Nbath
           getBathStride(:,p) = 2*p+[1,2]
+          dmft_bath%item(p)%v = 0d0
+          dmft_bath%item(p)%vg = [0d0,0d0]
           dmft_bath%item(p)%lambda = [dble(p)]
        enddo
     end select

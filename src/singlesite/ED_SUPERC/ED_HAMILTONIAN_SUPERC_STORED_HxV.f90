@@ -3,7 +3,7 @@ MODULE ED_HAMILTONIAN_SUPERC_STORED_HxV
   !:synopsis: Routines for sparse matrix-vector product, :code:`SUPERC` case
   USE ED_HAMILTONIAN_SUPERC_COMMON
   USE ED_OPERATORS_SUPERC, only: add_impurity_superc,setup_bath_superc,add_bath_superc,&
-                                setup_hybridization_superc
+                                setup_hybridization_superc,add_hybridization_superc
   implicit none
   private
 
@@ -166,7 +166,15 @@ contains
 #ifdef _DEBUG
     if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/Himp_bath"
 #endif
-    include "stored/Himp_bath.f90"
+    if(Nbath>0)then
+       if(DimPh==1)then
+          call add_hybridization_superc(spH0,Hsector%H(1)%map,Ns,getBathStride,diag_hybr,MpiIstart,MpiIend)
+       else
+          associate(Map=>Hsector%H(1)%map,BathStride=>getBathStride)
+            include "stored/Himp_bath.f90"
+          end associate
+       endif
+    endif
     !
     if(DimPh>1) then
        !PHONON TERMS

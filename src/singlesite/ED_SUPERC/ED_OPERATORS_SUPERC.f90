@@ -9,7 +9,8 @@ MODULE ED_OPERATORS_SUPERC
   USE ED_CUT,           only: get_cut_bath_stride
   USE ED_VARS_GLOBAL,   only: getBathStride
   USE ED_BLOCKS,        only: block
-  USE ED_OPERATORS,     only: init_local_operators,Hleft,Hright
+  USE ED_OPERATORS,     only: init_local_operators,Hleft,Hright,A,B,Nso,Target,&
+                              init_operator_pair,get_block_parity,build_operator_adjoints
   implicit none
   private
 
@@ -17,7 +18,8 @@ MODULE ED_OPERATORS_SUPERC
   ! blocks(:) of a phonon-free SUPERC sector. The first Norb sites
   ! of each spin on the left must be the impurity. Nleft and Nright
   ! count spatial sites. Hleft receives Himp + Hint and
-  ! both sides receive their bath terms. No hybridization or MPI calls.
+  ! both sides receive their bath terms. Include internal hybridization
+  ! on the left only. No MPI communication.
   public :: build_local_operators_superc
 
   ! Accumulate Himp + Hint in rows MpiIstart:MpiIend of an initialized
@@ -52,6 +54,22 @@ MODULE ED_OPERATORS_SUPERC
   ! for normal/hybrid. Invalid shapes, indices or split replicas
   ! stop. Each rank works independently.
   public :: add_bath_superc
+
+  ! Add internal impurity-bath hopping to rows MpiIstart:MpiIend
+  ! of a serial square CSR matrix on sorted Map(:). The first Norb
+  ! of Ns sites are impurity sites. BathStride(Norb,Nbath) uses
+  ! zero for excluded sites. Use real amplitudes in the complex
+  ! array returned by setup_hybridization_superc. Invalid indices
+  ! or dimensions stop. All ranks build the same matrix locally.
+  public :: add_hybridization_superc
+
+  ! After init_operators, build the cross-cut factors once for the
+  ! same SUPERC blocks and cut. Each rank stores identical matrices.
+  ! For source q and k=Target(io,q), A(io,q) maps left q to k with
+  ! d^dag P_L and B(io,q) maps right q to k with sum_p V_p b_p.
+  ! Reverse pairs are adjoints. Forbidden or inactive pairs remain
+  ! unallocated. No communication. Invalid setup or maps stop.
+  public :: build_hybridization_operators_superc
 
 contains
 
@@ -159,7 +177,7 @@ contains
     type(block),intent(in) :: blocks(:)
     integer,intent(in)     :: Nleft,Nright
     integer                :: k,StrideLeft(Norb,Nbath),StrideRight(Norb,Nbath)
-    complex(8),allocatable :: Hbath_tmp(:,:,:,:,:),bath_diag(:,:,:)
+    complex(8),allocatable :: Hbath_tmp(:,:,:,:,:),bath_diag(:,:,:),diag_hybr(:,:,:)
     !
     if(ed_mode/="superc".or.Nph/=0)error stop "build_local_operators_superc: invalid mode or Nph"
     if(Nleft<Norb.or.Nright<0.or.Nleft+Nright/=Ns)error stop "build_local_operators_superc: invalid cut"
@@ -172,6 +190,7 @@ contains
        if(.not.allocated(getBathStride))error stop "build_local_operators_superc: missing getBathStride"
        call get_cut_bath_stride(getBathStride,Nleft,Nright,StrideLeft,StrideRight)
        call setup_bath_superc(Hbath_tmp,bath_diag)
+       if(Nleft>Norb)call setup_hybridization_superc(diag_hybr)
     endif
     !
     call init_local_operators(blocks)
@@ -181,6 +200,8 @@ contains
        if(Nleft>Norb)then
           call add_bath_superc(Hleft(k),blocks(k)%Left(1)%map,Nleft,StrideLeft,&
                                Hbath_tmp,bath_diag,1,blocks(k)%DimLeft)
+          call add_hybridization_superc(Hleft(k),blocks(k)%Left(1)%map,Nleft,StrideLeft,&
+                                        diag_hybr,1,blocks(k)%DimLeft)
        endif
        if(Nright>0)then
           call add_bath_superc(Hright(k),blocks(k)%Right(1)%map,Nright,StrideRight,&
@@ -247,4 +268,98 @@ contains
     !
     include "stored/Hbath.f90"
   end subroutine add_bath_superc
+
+  subroutine add_hybridization_superc(spH0,Map,Ns,BathStride,diag_hybr,MpiIstart,MpiIend)
+    type(sparse_matrix_csr),intent(inout) :: spH0
+    integer,intent(in)                    :: Map(:),Ns,BathStride(:,:),MpiIstart,MpiIend
+    complex(8),intent(in)                 :: diag_hybr(:,:,:)
+    integer                               :: i,j,m,ib(2*Ns),iorb,kp,ms,k1,k2
+    real(8)                               :: sg1,sg2
+    complex(8)                            :: htmp
+    !
+    if(Ns<Norb.or.size(Map)==0)error stop "add_hybridization_superc: invalid Ns or Map"
+    if(.not.spH0%status)error stop "add_hybridization_superc: uninitialized matrix"
+    if(spH0%Nrow/=size(Map).or.spH0%Ncol/=size(Map))error stop "add_hybridization_superc: matrix shape"
+    if(MpiIstart<1.or.MpiIend>size(Map))error stop "add_hybridization_superc: invalid rows"
+    if(any(shape(diag_hybr)/=[Nspin,Norb,Nbath]))error stop "add_hybridization_superc: diag_hybr shape"
+    if(any(shape(BathStride)/=[Norb,Nbath]))error stop "add_hybridization_superc: BathStride shape"
+    if(any(BathStride/=0.and.(BathStride<=Norb.or.BathStride>Ns)))&
+         error stop "add_hybridization_superc: invalid bath site"
+    !
+    include "stored/Himp_bath.f90"
+  end subroutine add_hybridization_superc
+
+  subroutine build_hybridization_operators_superc(blocks,Nleft,Nright)
+    type(block),intent(in) :: blocks(:)
+    integer,intent(in)     :: Nleft,Nright
+    integer                :: StrideLeft(Norb,Nbath),StrideRight(Norb,Nbath)
+    integer                :: io,iorb,ispin,q,k,parity
+    complex(8),allocatable :: diag_hybr(:,:,:)
+    !
+    if(ed_mode/="superc".or.Nph/=0)error stop "build_hybridization_operators_superc: invalid mode or Nph"
+    if(Nleft<Norb.or.Nright<0.or.Nleft+Nright/=Ns)error stop "build_hybridization_operators_superc: invalid cut"
+    if(.not.allocated(Target))error stop "build_hybridization_operators_superc: no active sector"
+    if(Nso/=2*Norb.or.size(Target,2)/=size(blocks))error stop "build_hybridization_operators_superc: invalid sector"
+    if(Nright==0.or.Nbath==0)return
+    if(.not.allocated(getBathStride))error stop "build_hybridization_operators_superc: missing getBathStride"
+    !
+    call get_cut_bath_stride(getBathStride,Nleft,Nright,StrideLeft,StrideRight)
+    call setup_hybridization_superc(diag_hybr)
+    !
+    ! Both physical spins share the single SUPERC amplitude slice.
+    do io=1,Nso
+       iorb = modulo(io-1,Norb)+1
+       ispin = (io-1)/Norb+1
+       if(.not.any(StrideRight(iorb,:)>0.and.diag_hybr(1,iorb,:)/=zero))cycle
+       do q=1,size(blocks)
+          k = Target(io,q)
+          if(k==0)cycle
+          call init_operator_pair(blocks,io,q)
+          parity = get_block_parity(blocks(q)%Qleft)
+          call build_left_creation_superc(A(io,q),blocks(q)%Left(1)%map,blocks(k)%Left(1)%map,&
+                                          iorb+(ispin-1)*Nleft,parity)
+          call build_right_bath_superc(B(io,q),blocks(q)%Right(1)%map,blocks(k)%Right(1)%map,&
+                                       (ispin-1)*Nright,StrideRight(iorb,:),diag_hybr(1,iorb,:))
+       enddo
+    enddo
+    !
+    call build_operator_adjoints()
+  end subroutine build_hybridization_operators_superc
+
+  subroutine build_left_creation_superc(Op,MapI,MapF,site,parity)
+    type(sparse_matrix_csr),intent(inout) :: Op
+    integer,intent(in)                    :: MapI(:),MapF(:),site,parity
+    integer                               :: i,j,m
+    real(8)                               :: sg
+    !
+    ! Act on source columns. The parity acts before creation.
+    do i=1,size(MapI)
+       if(btest(MapI(i),site-1))cycle
+       call cdg(site,MapI(i),m,sg)
+       j = binary_search(MapF,m)
+       if(j==0)error stop "build_left_creation_superc: missing target state"
+       call sp_insert_element(Op,one*parity*sg,j,i)
+    enddo
+  end subroutine build_left_creation_superc
+
+  subroutine build_right_bath_superc(Op,MapI,MapF,shift,Stride,coeff)
+    type(sparse_matrix_csr),intent(inout) :: Op
+    integer,intent(in)                    :: MapI(:),MapF(:),shift,Stride(:)
+    complex(8),intent(in)                 :: coeff(:)
+    integer                               :: i,j,m,kp,site
+    real(8)                               :: sg
+    !
+    ! Sum the active right levels into one factor per spin-orbital.
+    do kp=1,size(Stride)
+       if(Stride(kp)==0.or.coeff(kp)==zero)cycle
+       site = Stride(kp)+shift
+       do i=1,size(MapI)
+          if(.not.btest(MapI(i),site-1))cycle
+          call c(site,MapI(i),m,sg)
+          j = binary_search(MapF,m)
+          if(j==0)error stop "build_right_bath_superc: missing target state"
+          call sp_insert_element(Op,coeff(kp)*sg,j,i)
+       enddo
+    enddo
+  end subroutine build_right_bath_superc
 END MODULE ED_OPERATORS_SUPERC
