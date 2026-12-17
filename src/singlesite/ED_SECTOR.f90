@@ -109,6 +109,7 @@ MODULE ED_SECTOR
 
   public :: build_sector
   public :: delete_sector
+  public :: map_allocate,map_deallocate
   !
   public :: apply_Cops
   public :: apply_op_C

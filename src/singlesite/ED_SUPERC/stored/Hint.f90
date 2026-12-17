@@ -1,5 +1,5 @@
   do i=MpiIstart,MpiIend
-     m  = Hsector%H(1)%map(i)
+     m  = Map(i)
      ib = bdecomp(m,2*Ns)
      !
      do iorb=1,Norb
@@ -48,12 +48,7 @@
         endif
      endif
      !
-     select case(MpiStatus)
-     case (.true.)
-        call sp_insert_element(MpiComm,spH0,htmp,i,i)
-     case (.false.)
-        call sp_insert_element(spH0,htmp,i,i)
-     end select
+     call sp_insert_element(spH0,htmp,i,i)
      !
 
 
@@ -74,15 +69,10 @@
                  call c(iorb+Ns,k1,k2,sg2)
                  call cdg(jorb+Ns,k2,k3,sg3)
                  call cdg(iorb,k3,k4,sg4)
-                 j=binary_search(Hsector%H(1)%map,k4)
+                 j=binary_search(Map,k4)
                  htmp = one*Jx_internal(iorb,jorb)*sg1*sg2*sg3*sg4
                  !
-                 select case(MpiStatus)
-                 case (.true.)
-                    call sp_insert_element(MpiComm,spH0,htmp,i,j)
-                 case (.false.)
-                    call sp_insert_element(spH0,htmp,i,j)
-                 end select
+                 call sp_insert_element(spH0,htmp,i,j)
                  !
               endif
            enddo
@@ -107,15 +97,10 @@
                  call c(jorb+Ns,k1,k2,sg2)
                  call cdg(iorb+Ns,k2,k3,sg3)
                  call cdg(iorb,k3,k4,sg4)
-                 j=binary_search(Hsector%H(1)%map,k4)
+                 j=binary_search(Map,k4)
                  htmp = one*Jp_internal(iorb,jorb)*sg1*sg2*sg3*sg4
                  !
-                 select case(MpiStatus)
-                 case (.true.)
-                    call sp_insert_element(MpiComm,spH0,htmp,i,j)
-                 case (.false.)
-                    call sp_insert_element(spH0,htmp,i,j)
-                 end select
+                 call sp_insert_element(spH0,htmp,i,j)
                  !
               endif
            enddo
@@ -163,18 +148,13 @@
              if (.not. Jcondition) cycle                 !this gives zero, no hamiltonian element added
            endif
            !
-           j=binary_search(Hsector%H(1)%map,k4)
+           j=binary_search(Map,k4)
            if (j == 0)then
              STOP "H_sundry: impossible operator"
            endif
            htmp = one*coulomb_sundry(iline)%U *sg1*sg2*sg3*sg4
            !
-           select case(MpiStatus)
-           case (.true.)
-              call sp_insert_element(MpiComm,spH0,htmp,i,j)
-           case (.false.)
-              call sp_insert_element(spH0,htmp,i,j)
-           end select
+           call sp_insert_element(spH0,htmp,i,j)
           !
          enddo
       endif

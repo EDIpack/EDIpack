@@ -2,6 +2,8 @@
 MODULE ED_HAMILTONIAN_SUPERC_STORED_HxV
   !:synopsis: Routines for sparse matrix-vector product, :code:`SUPERC` case
   USE ED_HAMILTONIAN_SUPERC_COMMON
+  USE ED_OPERATORS_SUPERC, only: add_impurity_superc,setup_bath_superc,add_bath_superc,&
+                                setup_hybridization_superc
   implicit none
   private
 
@@ -46,7 +48,7 @@ contains
     integer,dimension(Nlevels)                                      :: ib
     integer,dimension(Ns)                                           :: ibup,ibdw
     real(8),dimension(Norb)                                         :: nup,ndw
-    complex(8),dimension(Nnambu*Nspin,Nnambu*Nspin,Norb,Norb,Nbath) :: Hbath_tmp
+    complex(8),allocatable                                         :: Hbath_tmp(:,:,:,:,:)
     complex(8)                                                      :: htmp_el
     integer                                                         :: first_state,last_state
     integer                                                         :: first_state_up,last_state_up
@@ -65,79 +67,9 @@ contains
     !
     if(present(Hmat))call assert_shape(Hmat,[Dim,Dim],"ed_buildh_main","Hmat")
     !
-    Hbath_tmp = zero
+    call setup_bath_superc(Hbath_tmp,bath_diag)
     !
-    !Get diagonal hybridization, bath energy
-    if(allocated(diag_hybr))deallocate(diag_hybr)
-    if(allocated(bath_diag))deallocate(bath_diag)
-    select case (bath_type)
-    case default
-       Nfoo = size(dmft_bath%e,2)
-       allocate(diag_hybr(Nspin,Norb,Nbath));diag_hybr=0d0
-       allocate(bath_diag(Nspin,Nfoo,Nbath));bath_diag=0d0       
-       do ibath=1,Nbath
-          do ispin=1,Nspin             
-             do iorb=1,Norb
-                diag_hybr(ispin,iorb,ibath)=dmft_bath%v(ispin,iorb,ibath)
-             enddo
-             do iorb=1,Nfoo
-                bath_diag(ispin,iorb,ibath)=dmft_bath%e(ispin,iorb,ibath)
-             enddo
-          enddo
-       enddo
-    case ("replica")
-       !H_p
-       allocate(bath_diag(Nnambu*Nspin,Norb,Nbath));bath_diag=0d0
-       do ibath=1,Nbath
-          Hbath_tmp(:,:,:,:,ibath) = build_Hreplica(dmft_bath%item(ibath)%lambda)
-          do ispin=1,Nnambu*Nspin
-             do iorb=1,Norb
-                bath_diag(ispin,iorb,ibath)=Hbath_tmp(ispin,ispin,iorb,iorb,ibath)
-             enddo
-          enddo
-       enddo
-       !V_p
-       allocate(diag_hybr(Nspin,Norb,Nbath));diag_hybr=0d0
-       do ibath=1,Nbath
-          do ispin=1,Nspin
-             do iorb=1,Norb
-                diag_hybr(ispin,iorb,ibath)=dmft_bath%item(ibath)%v
-             enddo
-          enddo
-       enddo
-    case ("general")
-       !H_p
-       allocate(bath_diag(Nnambu*Nspin,Norb,Nbath));bath_diag=0d0
-       do ibath=1,Nbath
-          Hbath_tmp(:,:,:,:,ibath) = build_Hgeneral(dmft_bath%item(ibath)%lambda)
-          do ispin=1,Nnambu*Nspin
-             do iorb=1,Norb
-                bath_diag(ispin,iorb,ibath)=Hbath_tmp(ispin,ispin,iorb,iorb,ibath)
-             enddo
-          enddo
-       enddo
-       !V_p
-       allocate(diag_hybr(Nspin,Norb,Nbath));diag_hybr=0d0
-       do ibath=1,Nbath
-          do ispin=1,Nspin
-             do iorb=1,Norb
-                diag_hybr(ispin,iorb,ibath)=dmft_bath%item(ibath)%vg(iorb+(ispin-1)*Norb)
-             enddo
-          enddo
-       enddo
-    end select
-    
-    !Check spin-singlet pairing
-    if(bath_type=="replica" .or. bath_type=="general")then
-      do ibath=1,Nbath
-        do ispin=1,Nnambu*Nspin
-          if(any(abs(Hbath_tmp(ispin,1+Nnambu*Nspin-ispin,:,:,ibath)-transpose(Hbath_tmp(ispin,1+Nnambu*Nspin-ispin,:,:,ibath)))>1d-10))then
-            STOP "anomalous Hbath is not symmetric. Only spin-singlet s-wave pairing is allowed in SUPERC."
-          endif
-        enddo
-      enddo
-    endif
-    
+    call setup_hybridization_superc(diag_hybr)
     !
 #ifdef _MPI
     if(MpiStatus)then
@@ -206,20 +138,29 @@ contains
 #ifdef _DEBUG
     if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/Himp"
 #endif
-    !IMPURITY  HAMILTONIAN
-    include "stored/Himp.f90"
-    !
-    !LOCAL INTERACTION
-#ifdef _DEBUG
-    if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/Hint"
-#endif
-    include "stored/Hint.f90"
+    if(DimPh==1)then
+       call add_impurity_superc(spH0,Hsector%H(1)%map,Ns,MpiIstart,MpiIend)
+    else
+       ! Keep the original phonon indexing outside the electronic builder.
+       associate(Map=>Hsector%H(1)%map)
+         include "stored/Himp.f90"
+         include "stored/Hint.f90"
+       end associate
+    endif
     !
     !BATH HAMILTONIAN
 #ifdef _DEBUG
     if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/Hbath"
 #endif
-    include "stored/Hbath.f90"
+    if(Nbath>0)then
+       if(DimPh==1)then
+          call add_bath_superc(spH0,Hsector%H(1)%map,Ns,getBathStride,Hbath_tmp,bath_diag,MpiIstart,MpiIend)
+       else
+          associate(Map=>Hsector%H(1)%map,BathStride=>getBathStride)
+            include "stored/Hbath.f90"
+          end associate
+       endif
+    endif
     !
     !IMPURITY- BATH HYBRIDIZATION
 #ifdef _DEBUG

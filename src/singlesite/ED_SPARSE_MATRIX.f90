@@ -94,6 +94,17 @@ MODULE ED_SPARSE_MATRIX
      module procedure :: sp_copy_matrix_csr_d
   end interface sp_copy_matrix
 
+  interface sp_hconjg_matrix
+     ! Replace B by an independent adjoint of A, of shape (A%Ncol,A%Nrow).
+     ! A must be initialized. Its nonempty rows must all use dvals
+     ! (ordinary transpose) or all use cvals (conjugate transpose).
+     ! Empty matrices and explicit zeros are preserved. A and B must
+     ! be distinct and own separate rows. Invalid storage stops execution.
+     ! Each rank operates on complete local matrices without communication.
+     ! Row-distributed MPI matrices are unsupported for either argument.
+     module procedure :: sp_hconjg_matrix_csr
+  end interface sp_hconjg_matrix
+
   interface sp_axpy_matrix
      module procedure :: sp_axpy_matrix_csr_d
   end interface sp_axpy_matrix
@@ -136,6 +147,7 @@ MODULE ED_SPARSE_MATRIX
   public :: sp_insert_element
   public :: sp_dump_matrix
   public :: sp_copy_matrix
+  public :: sp_hconjg_matrix
   public :: sp_axpy_matrix
   public :: sp_axpy_matrix_inplace
   public :: sp_scale_matrix
@@ -568,6 +580,82 @@ contains
        B%row(i)%cols  = A%row(i)%cols
     enddo
   end subroutine sp_copy_matrix_csr_d
+
+
+  subroutine sp_hconjg_matrix_csr(A,B)
+    type(sparse_matrix_csr),intent(in)    :: A
+    type(sparse_matrix_csr),intent(inout) :: B
+    integer,dimension(:),allocatable      :: counts
+    integer                               :: i,j,k,nn,pos
+    logical                               :: has_real,has_complex
+    !
+    ! Validate the source before replacing an existing destination.
+    if(.not.A%status)error stop "sp_hconjg_matrix: A is not initialized"
+#ifdef _MPI
+    if(A%mpi.or.B%mpi)error stop "sp_hconjg_matrix: distributed A or B"
+#endif
+    if(B%status)then
+       if(associated(A%row,B%row))error stop "sp_hconjg_matrix: A and B share rows"
+    endif
+    !
+    ! Count entries in each output row and infer the numeric storage.
+    allocate(counts(A%Ncol))
+    counts = 0
+    has_real = .false.
+    has_complex = .false.
+    do i=1,A%Nrow
+       associate(row=>A%row(i))
+         nn = row%size
+         if(size(row%cols)/=nn.or.size(row%dvals)+size(row%cvals)/=nn)&
+              error stop "sp_hconjg_matrix: inconsistent row size in A"
+         if(size(row%dvals)>0)has_real = .true.
+         if(size(row%cvals)>0)has_complex = .true.
+         if(has_real.and.has_complex)error stop "sp_hconjg_matrix: mixed real and complex values in A"
+         do j=1,nn
+            k = row%cols(j)
+            if(k<1.or.k>A%Ncol)error stop "sp_hconjg_matrix: invalid column in A"
+            counts(k) = counts(k)+1
+         enddo
+       end associate
+    enddo
+    !
+    ! Size each nonempty row once. Keep the inactive value array empty.
+    if(B%status)call sp_delete_matrix(B)
+    call sp_init_matrix(B,A%Ncol,A%Nrow)
+    do k=1,B%Nrow
+       nn = counts(k)
+       if(nn==0)cycle
+       associate(row=>B%row(k))
+         deallocate(row%cols)
+         allocate(row%cols(nn))
+         if(has_complex)then
+            deallocate(row%cvals)
+            allocate(row%cvals(nn))
+         else
+            deallocate(row%dvals)
+            allocate(row%dvals(nn))
+         endif
+       end associate
+    enddo
+    deallocate(counts)
+    !
+    ! Source row order gives sorted output columns. Use size as cursor.
+    do i=1,A%Nrow
+       do j=1,A%row(i)%size
+          k = A%row(i)%cols(j)
+          associate(row=>B%row(k))
+            pos = row%size+1
+            row%size = pos
+            row%cols(pos) = i
+            if(has_complex)then
+               row%cvals(pos) = conjg(A%row(i)%cvals(j))
+            else
+               row%dvals(pos) = A%row(i)%dvals(j)
+            endif
+          end associate
+       enddo
+    enddo
+  end subroutine sp_hconjg_matrix_csr
 
 
   !+------------------------------------------------------------------+

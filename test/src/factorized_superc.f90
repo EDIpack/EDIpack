@@ -1,0 +1,268 @@
+program factorized_superc
+  USE ED_HAMILTONIAN_SUPERC_COMMON, only: Hsector,build_sector,delete_sector,&
+       ed_mode,Nph,Norb,Nbath,Nspin,Nnambu,Nlevels,Ns,DimPh,bath_type,dmft_bath,&
+       MpiStatus,MpiIstart,MpiIend,MpiIshift,spH0,sp_delete_matrix,&
+       getSz,getDim,get_superc_sector_dimension,xmu,hfmode,pair_field,&
+       impHloc,mfHloc,impHloc_anomalous,Uloc_internal,Ust_internal,Jh_internal,Jx_internal,Jp_internal
+  USE ED_HAMILTONIAN_SUPERC_DIRECT_HxV, only: directMatVec_superc_main
+  USE ED_HAMILTONIAN_SUPERC_STORED_HxV, only: ed_buildH_superc_main,spMatVec_superc_main
+  USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
+  USE ED_VARS_GLOBAL, only: getBathStride
+  USE ED_CUT
+  USE ED_BLOCKS
+  USE ED_OPERATORS, only: Hleft,Hright,init_operators,delete_operators
+  USE ED_OPERATORS_SUPERC
+  implicit none
+  character(8),parameter  :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
+  character(8),parameter  :: cuts(*)=[character(8)::"imp_bath","balanced"]
+  real(8),parameter       :: tol=1d-12
+  type(block),allocatable :: blocks(:)
+  integer                 :: ib,ic,isector,nl,nr,fixture,checks,p,a,n
+  real(8)                 :: err(2),raw,residual,hi,hbim
+  logical                 :: replicated
+  complex(8),parameter    :: gap=(-0.2d0,0.17d0)
+  !
+  ed_mode = "superc"
+  Nph = 0
+  DimPh = 1
+  Norb = 2
+  Nspin = 1
+  Nnambu = 2
+  MpiStatus = .false.
+  MpiIshift = 0
+  MpiIstart = 1
+  allocate(impHloc(1,1,2,2),impHloc_anomalous(1,1,2,2),mfHloc(2,2,2,2))
+  allocate(Uloc_internal(2),Ust_internal(2,2),Jh_internal(2,2),Jx_internal(2,2),Jp_internal(2,2))
+  xmu = 0.13d0
+  pair_field = 0d0
+  pair_field(1) = 0.07d0
+  impHloc = 0d0
+  impHloc(1,1,1,1) = -0.5d0
+  impHloc(1,1,2,2) = 0.2d0
+  impHloc_anomalous = 0d0
+  impHloc_anomalous(1,1,1,1) = (0.2d0,-0.3d0)
+  impHloc_anomalous(1,1,1,2) = (-0.1d0,0.17d0)
+  mfHloc = 0d0
+  mfHloc(2,2,1,1) = 0.12d0
+  Uloc_internal = [2d0,3d0]
+  Ust_internal = 1.4d0
+  Jh_internal = 0.3d0
+  Jx_internal = 0.21d0
+  Jp_internal = 0.19d0
+  !
+  hfmode = .true.
+  print *, "bath case imp_bath balanced direct-stored residual"
+  checks = 0
+  do ib=1,size(baths)
+     bath_type = baths(ib)
+     replicated = ib>=3
+     Nbath = merge(4,3,bath_type=="hybrid")
+     Ns = Norb+merge(1,Norb,bath_type=="hybrid")*Nbath
+     Nlevels = 2*Ns
+     allocate(getSz(2*Ns+1),getDim(2*Ns+1),getBathStride(Norb,Nbath))
+     call prepare_bath()
+     !
+     ! Independently enable imaginary hopping on impurity and bath.
+     do fixture=0,merge(3,1,replicated)
+        hi = merge(0.4d0,0d0,btest(fixture,0))
+        hbim = merge(0.25d0,0d0,btest(fixture,1))
+        impHloc(1,1,1,2) = cmplx(0.3d0,hi,8)
+        impHloc(1,1,2,1) = conjg(impHloc(1,1,1,2))
+        if(replicated)then
+           Hb%basis(1)%O(1,1,1,2) = cmplx(0.3d0,hbim,8)
+           Hb%basis(1)%O(1,1,2,1) = cmplx(0.3d0,-hbim,8)
+           Hb%basis(1)%O(2,2,:,:) = -transpose(Hb%basis(1)%O(1,1,:,:))
+        endif
+        err = 0d0
+        raw = 0d0
+        residual = 0d0
+        do isector=1,2*Ns+1
+           getSz(isector) = isector-Ns-1
+           n = get_superc_sector_dimension(getSz(isector))
+           getDim(isector) = n
+           MpiIend = n
+           call build_sector(isector,Hsector)
+           ! The stored builder writes its sector argument.
+           a = isector
+           call ed_buildH_superc_main(a)
+           do ic=1,size(cuts)
+              call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
+              if(ic==2.and.nl==Norb)error stop "degenerate balanced cut"
+              call check_rows()
+              checks = checks+1
+           enddo
+           call check_direct()
+           if(abs(getSz(isector))==1)call check_elements()
+           call sp_delete_matrix(spH0)
+           call delete_sector(Hsector)
+        enddo
+        print '(a8,i2,4es13.4)',bath_type,fixture,err,raw,residual
+        if(.not.all(err<=tol))error stop "factorization"
+        if(.not.(residual<=tol))error stop "unexplained direct residual"
+        if((raw>tol).neqv.(fixture/=0))error stop "unexpected direct discrepancy"
+     enddo
+     deallocate(getSz,getDim,getBathStride)
+     if(replicated)then
+        deallocate(dmft_bath%item)
+        call deallocate_Hreplica()
+     else
+        deallocate(dmft_bath%e,dmft_bath%d,dmft_bath%v)
+     endif
+  enddo
+  print *, "sector/cut checks",checks
+contains
+  subroutine prepare_bath()
+    integer :: m
+    if(replicated)then
+       call allocate_Hreplica(1)
+       Hb%basis(1)%O(1,1,1,1) = 1d0
+       Hb%basis(1)%O(1,1,2,2) = 2d0
+       Hb%basis(1)%O(1,2,:,:) = gap
+       Hb%basis(1)%O(2,1,:,:) = conjg(gap)
+       allocate(dmft_bath%item(Nbath))
+       do p=1,Nbath
+          getBathStride(:,p) = 2*p+[1,2]
+          dmft_bath%item(p)%lambda = [dble(p)]
+          dmft_bath%item(p)%v = 0d0
+          dmft_bath%item(p)%vg = [0d0,0d0]
+       enddo
+    else
+       m = merge(1,Norb,bath_type=="hybrid")
+       allocate(dmft_bath%e(1,m,Nbath),dmft_bath%d(1,m,Nbath),dmft_bath%v(1,Norb,Nbath))
+       dmft_bath%v = 0d0
+       do p=1,Nbath
+          do a=1,Norb
+             getBathStride(a,p) = Norb+mod(a-1,m)*Nbath+p
+          enddo
+          do a=1,m
+             dmft_bath%e(1,a,p) = 0.25d0*(10*a+p)
+             dmft_bath%d(1,a,p) = -0.125d0*(a+p)
+          enddo
+       enddo
+    endif
+  end subroutine prepare_bath
+
+  subroutine check_rows()
+    integer    :: lookup(0:2**Nlevels-1),perm(n),phase(n),touched(3*n)
+    integer    :: i,j,l,r,k,u,d,m,f,g,h,nt
+    complex(8) :: diff(n)
+    !
+    call build_blocks(isector,nl,nr,blocks)
+    call init_operators(blocks,Norb,ed_mode)
+    call build_local_operators_superc(blocks,nl,nr)
+    lookup = 0
+    lookup(Hsector%H(1)%map) = [(i,i=1,n)]
+    perm = 0
+    do k=1,size(blocks)
+       associate(bl=>blocks(k))
+         do r=1,bl%DimRight
+            u = ibits(bl%Right(1)%map(r),0,nr)
+            do l=1,bl%DimLeft
+               d = ibits(bl%Left(1)%map(l),nl,nl)
+               m = ibits(bl%Left(1)%map(l),0,nl)+shiftl(u,nl)+shiftl(d,Ns)&
+                    +shiftl(ibits(bl%Right(1)%map(r),nr,nr),Ns+nl)
+               f = bl%Offset+l+(r-1)*bl%DimLeft
+               perm(f) = lookup(m)
+               if(perm(f)==0)error stop "invalid sector state"
+               lookup(m) = 0
+               phase(f) = (-1)**(popcnt(u)*popcnt(d))
+            enddo
+         enddo
+       end associate
+    enddo
+    if(any(perm==0).or.any(lookup/=0))error stop "incomplete signed permutation"
+    !
+    ! Compare the union of sparse supports, including inter-block entries.
+    diff = 0d0
+    do k=1,size(blocks)
+       associate(bl=>blocks(k))
+         do r=1,bl%DimRight
+            do l=1,bl%DimLeft
+               f = bl%Offset+l+(r-1)*bl%DimLeft
+               i = perm(f)
+               nt = 0
+               associate(row=>spH0%row(i))
+                 do j=1,row%size
+                    h = row%cols(j)
+                    diff(h) = diff(h)-row%cvals(j)
+                    nt = nt+1
+                    touched(nt) = h
+                 enddo
+               end associate
+               associate(row=>Hleft(k)%row(l))
+                 do j=1,row%size
+                    g = f+row%cols(j)-l
+                    h = perm(g)
+                    diff(h) = diff(h)+phase(f)*phase(g)*row%cvals(j)
+                    nt = nt+1
+                    touched(nt) = h
+                 enddo
+               end associate
+               associate(row=>Hright(k)%row(r))
+                 do j=1,row%size
+                    g = f+(row%cols(j)-r)*bl%DimLeft
+                    h = perm(g)
+                    diff(h) = diff(h)+phase(f)*phase(g)*row%cvals(j)
+                    nt = nt+1
+                    touched(nt) = h
+                 enddo
+               end associate
+               do j=1,nt
+                  h = touched(j)
+                  err(ic) = max(err(ic),abs(diff(h)))
+                  diff(h) = 0d0
+               enddo
+            enddo
+         enddo
+       end associate
+    enddo
+    call delete_operators()
+    call delete_blocks(blocks)
+  end subroutine check_rows
+
+  subroutine check_elements()
+    integer    :: off,t,i,j,b
+    complex(8) :: v(n),w(n),y(n),expected
+    !
+    ! Single-electron columns fix the row/column and spin conventions.
+    off = merge(0,Ns,getSz(isector)==1)
+    do t=0,merge(Nbath,0,replicated)
+       b = off+2*t
+       i = findloc(Hsector%H(1)%map,ibset(0,b),dim=1)
+       j = findloc(Hsector%H(1)%map,ibset(0,b+1),dim=1)
+       if(min(i,j)==0)error stop "missing single electron"
+       v = 0d0
+       v(j) = 1d0
+       call spMatVec_superc_main(n,v,w)
+       call directMatVec_superc_main(n,v,y)
+       expected = cmplx(0.3d0,hi,8)
+       if(t>0)expected = t*cmplx(0.3d0,hbim,8)
+       if(abs(w(i)-expected)>tol)error stop "stored hopping"
+       if(t==0.or.off==Ns)expected = conjg(expected)
+       if(abs(y(i)-expected)>tol)error stop "direct hopping"
+    enddo
+  end subroutine check_elements
+
+  subroutine check_direct()
+    integer    :: i,j
+    complex(8) :: v(n),w(n),y(n)
+    do j=1,2
+       do i=1,n
+          v(i) = cmplx(sin(dble(i*j)),cos(dble(i+3*j)),8)
+       enddo
+       call spMatVec_superc_main(n,v,w)
+       call directMatVec_superc_main(n,v,y)
+       raw = max(raw,maxval(abs(y-w)))
+       ! Diagnostic only. Restore the original inputs after the call.
+       call flip_hoppings()
+       call directMatVec_superc_main(n,v,y)
+       call flip_hoppings()
+       residual = max(residual,maxval(abs(y-w)))
+    enddo
+  end subroutine check_direct
+
+  subroutine flip_hoppings()
+    impHloc = conjg(impHloc)
+    if(replicated)Hb%basis(1)%O(2,2,:,:) = conjg(Hb%basis(1)%O(2,2,:,:))
+  end subroutine flip_hoppings
+end program factorized_superc
