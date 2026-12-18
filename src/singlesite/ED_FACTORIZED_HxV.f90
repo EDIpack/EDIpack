@@ -1,0 +1,410 @@
+MODULE ED_FACTORIZED_HxV
+  !:synopsis: Serial contractions on electronic blocks, left index fast.
+  USE iso_fortran_env, only: int64
+  USE ED_SPARSE_MATRIX, only: sparse_matrix_csr
+  USE ED_BLOCKS, only: block
+  USE ED_OPERATORS, only: HL=>Hleft,HR=>Hright,A,B,Target,Nterms
+  implicit none
+  private
+  !
+  integer,allocatable    :: offsets(:)
+  integer                :: sector_size=0
+  real(8),allocatable    :: work_d(:)
+  complex(8),allocatable :: work_c(:)
+  !
+  ! Initialize after building all ED_OPERATORS for blocks(:).
+  ! is_complex selects complex(8) or real(8) CSR values and workspace.
+  ! Only offsets and a single scratch array are owned here. Call again
+  ! after replacing the operators. Invalid shapes or offsets stop.
+  ! Release the workspace before deleting the active operators.
+  public :: init_factorized_HxV,delete_factorized_HxV
+  !
+  ! Overwrite Hv(:) with H v for distinct full sector vectors in
+  ! block order, left index fast. No Fock basis permutation or MPI.
+  ! The serial callbacks use the same ordering and require Nloc equal
+  ! to the sector size. Invalid sizes or arithmetic stop. One active
+  ! sector per rank, with shared scratch, so calls are not reentrant.
+  interface apply_factorized_HxV
+     module procedure :: apply_factorized_HxV_d
+     module procedure :: apply_factorized_HxV_c
+  end interface
+  public :: apply_factorized_HxV
+  public :: spMatVec_factorized_d,spMatVec_factorized_c
+  !
+  ! Accumulate Hleft V + V transpose(Hright) in Hv. Both operators
+  ! are square. V has shape (Hleft%Nrow,Hright%Nrow) and starts at
+  ! offset+1 in v. The same offset applies to Hv. No conjugation.
+  interface apply_local_direct
+     module procedure :: apply_local_direct_d
+     module procedure :: apply_local_direct_c
+  end interface
+  public :: apply_local_direct
+  !
+  ! Accumulate Aop V transpose(Bop), i.e. (Bop x Aop) vec(V).
+  ! V(Aop%Ncol,Bop%Ncol) starts at col_offset+1 in v. The result
+  ! has shape (Aop%Nrow,Bop%Nrow) at row_offset+1 in Hv. Rectangular
+  ! operators are allowed. The temporary holds Aop V only.
+  interface apply_AxB_direct
+     module procedure :: apply_AxB_direct_d
+     module procedure :: apply_AxB_direct_c
+  end interface
+  public :: apply_AxB_direct
+  !
+  ! Both interfaces require distinct rank-one v and Hv, real(8) or
+  ! complex(8), and initialized CSR factors of the same numeric type.
+  ! Use complete replicated matrices even in MPI builds. No collective
+  ! calls. Invalid factors, dimensions or vector ranges stop execution.
+  ! The caller skips inactive pairs and initializes Hv once per H*v.
+contains
+
+  subroutine check_factor(op,is_complex)
+    type(sparse_matrix_csr),intent(in) :: op
+    logical,intent(in)                 :: is_complex
+    integer                            :: i
+    !
+    if(.not.op%status)error stop "check_factor: uninitialized operator"
+    if(min(op%Nrow,op%Ncol)<1)error stop "check_factor: invalid dimensions"
+#ifdef _MPI
+    if(op%mpi)error stop "check_factor: distributed operator"
+#endif
+    do i=1,op%Nrow
+       if(op%row(i)%size==0)cycle
+       if(is_complex)then
+          if(size(op%row(i)%cvals)/=op%row(i)%size)error stop "check_factor: expected complex values"
+       else
+          if(size(op%row(i)%dvals)/=op%row(i)%size)error stop "check_factor: expected real values"
+       endif
+    enddo
+  end subroutine check_factor
+
+  subroutine init_factorized_HxV(blocks,is_complex)
+    type(block),intent(in) :: blocks(:)
+    logical,intent(in)     :: is_complex
+    integer                :: q,k,it,n,dl,dr
+    integer(int64)         :: total,nwork
+    !
+    n = size(blocks)
+    if(n==0.or..not.allocated(Target))error stop "init_factorized_HxV: no active sector"
+    if(size(Target,2)/=n)error stop "init_factorized_HxV: inconsistent block count"
+    !
+    ! Validate each factor once. A maps left q to k, B maps right q to k.
+    total = 0
+    nwork = 0
+    do q=1,n
+       dl = blocks(q)%DimLeft
+       dr = blocks(q)%DimRight
+       if(blocks(q)%Offset/=total)error stop "init_factorized_HxV: inconsistent offset"
+       call check_factor(HL(q),is_complex)
+       call check_factor(HR(q),is_complex)
+       if(HL(q)%Nrow/=dl.or.HL(q)%Ncol/=dl)error stop "init_factorized_HxV: Hleft shape"
+       if(HR(q)%Nrow/=dr.or.HR(q)%Ncol/=dr)error stop "init_factorized_HxV: Hright shape"
+       total = total+int(dl,int64)*dr
+       if(total>huge(sector_size))error stop "init_factorized_HxV: sector exceeds callback range"
+       do it=1,Nterms
+          if(A(it,q)%status.neqv.B(it,q)%status)error stop "init_factorized_HxV: incomplete pair"
+          if(.not.A(it,q)%status)cycle
+          k = Target(it,q)
+          if(k<1.or.k>n)error stop "init_factorized_HxV: invalid target"
+          call check_factor(A(it,q),is_complex)
+          call check_factor(B(it,q),is_complex)
+          if(A(it,q)%Ncol/=dl.or.A(it,q)%Nrow/=blocks(k)%DimLeft)error stop "init_factorized_HxV: A shape"
+          if(B(it,q)%Ncol/=dr.or.B(it,q)%Nrow/=blocks(k)%DimRight)error stop "init_factorized_HxV: B shape"
+          nwork = max(nwork,int(A(it,q)%Nrow,int64)*dr)
+       enddo
+    enddo
+    !
+    ! No copies of the Fock maps or CSR rows.
+    call delete_factorized_HxV()
+    sector_size = int(total)
+    offsets = blocks%Offset
+    if(is_complex)then
+       allocate(work_c(nwork))
+    else
+       allocate(work_d(nwork))
+    endif
+  end subroutine init_factorized_HxV
+
+  subroutine delete_factorized_HxV()
+    if(allocated(offsets))deallocate(offsets)
+    if(allocated(work_d))deallocate(work_d)
+    if(allocated(work_c))deallocate(work_c)
+    sector_size = 0
+  end subroutine delete_factorized_HxV
+
+  subroutine spMatVec_factorized_d(Nloc,v,Hv)
+    integer                  :: Nloc
+    real(8)                  :: v(Nloc),Hv(Nloc)
+    !
+    call apply_factorized_HxV_d(v,Hv)
+  end subroutine spMatVec_factorized_d
+
+  subroutine apply_factorized_HxV_d(v,Hv)
+    real(8),intent(in)        :: v(:)
+    real(8),intent(out)       :: Hv(:)
+    integer                   :: q,k,it
+    !
+    if(.not.allocated(work_d).or..not.allocated(Target))error stop "apply_factorized_HxV_d: inactive sector"
+    if(size(Target,2)/=size(offsets))error stop "apply_factorized_HxV_d: changed sector"
+    if(size(v,kind=int64)/=sector_size.or.size(Hv,kind=int64)/=sector_size)&
+         error stop "apply_factorized_HxV_d: invalid vector size"
+    !
+    ! Contributions may reach a block before its local terms.
+    Hv = 0d0
+    do q=1,size(offsets)
+       call local_kernel_d(HL(q),HR(q),offsets(q),v,Hv)
+       do it=1,Nterms
+          if(.not.A(it,q)%status)cycle
+          k = Target(it,q)
+          call tensor_kernel_d(A(it,q),B(it,q),offsets(k),offsets(q),v,Hv,work_d)
+       enddo
+    enddo
+  end subroutine apply_factorized_HxV_d
+
+  subroutine apply_local_direct_d(Hleft,Hright,offset,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Hleft,Hright
+    integer,intent(in)                 :: offset
+    real(8),intent(in)                 :: v(:)
+    real(8),intent(inout)              :: Hv(:)
+    integer                            :: dl,dr
+    !
+    call check_factor(Hleft,.false.)
+    call check_factor(Hright,.false.)
+    dl = Hleft%Nrow
+    dr = Hright%Nrow
+    if(dl/=Hleft%Ncol.or.dr/=Hright%Ncol)error stop "apply_local_direct: expected square factors"
+    if(offset<0.or.offset+int(dl,int64)*dr>min(size(v,kind=int64),size(Hv,kind=int64)))&
+         error stop "apply_local_direct: invalid offset or vector size"
+    !
+    call local_kernel_d(Hleft,Hright,offset,v,Hv)
+  end subroutine apply_local_direct_d
+
+  subroutine local_kernel_d(Hleft,Hright,offset,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Hleft,Hright
+    integer,intent(in)                 :: offset
+    real(8),intent(in)                 :: v(:)
+    real(8),intent(inout)              :: Hv(:)
+    integer                            :: il,ir,jl,jr,p,dl,dr
+    integer(int64)                     :: base,src
+    real(8)                            :: val
+    !
+    dl = Hleft%Nrow
+    dr = Hright%Nrow
+    ! Hleft V, one contiguous input column at a time.
+    do ir=1,dr
+       base = offset+int(ir-1,int64)*dl
+       do il=1,dl
+          do p=1,Hleft%row(il)%size
+             jl = Hleft%row(il)%cols(p)
+             val = Hleft%row(il)%dvals(p)
+             Hv(base+il) = Hv(base+il)+val*v(base+jl)
+          enddo
+       enddo
+    enddo
+    !
+    ! V transpose(Hright), accumulating contiguous columns.
+    do ir=1,dr
+       base = offset+int(ir-1,int64)*dl
+       do p=1,Hright%row(ir)%size
+          jr = Hright%row(ir)%cols(p)
+          src = offset+int(jr-1,int64)*dl
+          val = Hright%row(ir)%dvals(p)
+          do il=1,dl
+             Hv(base+il) = Hv(base+il)+val*v(src+il)
+          enddo
+       enddo
+    enddo
+  end subroutine local_kernel_d
+
+  subroutine apply_AxB_direct_d(Aop,Bop,row_offset,col_offset,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Aop,Bop
+    integer,intent(in)                 :: row_offset,col_offset
+    real(8),intent(in)                 :: v(:)
+    real(8),intent(inout)              :: Hv(:)
+    real(8),allocatable                :: C(:,:)
+    !
+    call check_factor(Aop,.false.)
+    call check_factor(Bop,.false.)
+    if(col_offset<0.or.col_offset+int(Aop%Ncol,int64)*Bop%Ncol>size(v,kind=int64))&
+         error stop "apply_AxB_direct: invalid col_offset or v size"
+    if(row_offset<0.or.row_offset+int(Aop%Nrow,int64)*Bop%Nrow>size(Hv,kind=int64))&
+         error stop "apply_AxB_direct: invalid row_offset or Hv size"
+    !
+    allocate(C(Aop%Nrow,Bop%Ncol))
+    call tensor_kernel_d(Aop,Bop,row_offset,col_offset,v,Hv,C)
+  end subroutine apply_AxB_direct_d
+
+  subroutine tensor_kernel_d(Aop,Bop,row_offset,col_offset,v,Hv,C)
+    type(sparse_matrix_csr),intent(in) :: Aop,Bop
+    integer,intent(in)                 :: row_offset,col_offset
+    real(8),intent(in)                 :: v(:)
+    real(8),intent(inout)              :: Hv(:)
+    real(8),intent(out)                :: C(Aop%Nrow,Bop%Ncol)
+    real(8)                            :: val
+    integer                            :: ai,aj,bi,bj,p
+    integer(int64)                     :: base
+    !
+    ! C = Aop V. The left index is fast in both V and C.
+    C = 0d0
+    do bj=1,Bop%Ncol
+       base = col_offset+int(bj-1,int64)*Aop%Ncol
+       do ai=1,Aop%Nrow
+          do p=1,Aop%row(ai)%size
+             aj = Aop%row(ai)%cols(p)
+             val = Aop%row(ai)%dvals(p)
+             C(ai,bj) = C(ai,bj)+val*v(base+aj)
+          enddo
+       enddo
+    enddo
+    !
+    ! Hv += C transpose(Bop). Reverse terms already store adjoints.
+    do bi=1,Bop%Nrow
+       base = row_offset+int(bi-1,int64)*Aop%Nrow
+       do p=1,Bop%row(bi)%size
+          bj = Bop%row(bi)%cols(p)
+          val = Bop%row(bi)%dvals(p)
+          do ai=1,Aop%Nrow
+             Hv(base+ai) = Hv(base+ai)+val*C(ai,bj)
+          enddo
+       enddo
+    enddo
+  end subroutine tensor_kernel_d
+
+  subroutine spMatVec_factorized_c(Nloc,v,Hv)
+    integer                  :: Nloc
+    complex(8)               :: v(Nloc),Hv(Nloc)
+    !
+    call apply_factorized_HxV_c(v,Hv)
+  end subroutine spMatVec_factorized_c
+
+  subroutine apply_factorized_HxV_c(v,Hv)
+    complex(8),intent(in)     :: v(:)
+    complex(8),intent(out)    :: Hv(:)
+    integer                   :: q,k,it
+    !
+    if(.not.allocated(work_c).or..not.allocated(Target))error stop "apply_factorized_HxV_c: inactive sector"
+    if(size(Target,2)/=size(offsets))error stop "apply_factorized_HxV_c: changed sector"
+    if(size(v,kind=int64)/=sector_size.or.size(Hv,kind=int64)/=sector_size)&
+         error stop "apply_factorized_HxV_c: invalid vector size"
+    !
+    ! Contributions may reach a block before its local terms.
+    Hv = 0d0
+    do q=1,size(offsets)
+       call local_kernel_c(HL(q),HR(q),offsets(q),v,Hv)
+       do it=1,Nterms
+          if(.not.A(it,q)%status)cycle
+          k = Target(it,q)
+          call tensor_kernel_c(A(it,q),B(it,q),offsets(k),offsets(q),v,Hv,work_c)
+       enddo
+    enddo
+  end subroutine apply_factorized_HxV_c
+
+  subroutine apply_local_direct_c(Hleft,Hright,offset,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Hleft,Hright
+    integer,intent(in)                 :: offset
+    complex(8),intent(in)              :: v(:)
+    complex(8),intent(inout)           :: Hv(:)
+    integer                            :: dl,dr
+    !
+    call check_factor(Hleft,.true.)
+    call check_factor(Hright,.true.)
+    dl = Hleft%Nrow
+    dr = Hright%Nrow
+    if(dl/=Hleft%Ncol.or.dr/=Hright%Ncol)error stop "apply_local_direct: expected square factors"
+    if(offset<0.or.offset+int(dl,int64)*dr>min(size(v,kind=int64),size(Hv,kind=int64)))&
+         error stop "apply_local_direct: invalid offset or vector size"
+    !
+    call local_kernel_c(Hleft,Hright,offset,v,Hv)
+  end subroutine apply_local_direct_c
+
+  subroutine local_kernel_c(Hleft,Hright,offset,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Hleft,Hright
+    integer,intent(in)                 :: offset
+    complex(8),intent(in)              :: v(:)
+    complex(8),intent(inout)           :: Hv(:)
+    integer                            :: il,ir,jl,jr,p,dl,dr
+    integer(int64)                     :: base,src
+    complex(8)                         :: val
+    !
+    dl = Hleft%Nrow
+    dr = Hright%Nrow
+    ! Hleft V, one contiguous input column at a time.
+    do ir=1,dr
+       base = offset+int(ir-1,int64)*dl
+       do il=1,dl
+          do p=1,Hleft%row(il)%size
+             jl = Hleft%row(il)%cols(p)
+             val = Hleft%row(il)%cvals(p)
+             Hv(base+il) = Hv(base+il)+val*v(base+jl)
+          enddo
+       enddo
+    enddo
+    !
+    ! V transpose(Hright), accumulating contiguous columns.
+    do ir=1,dr
+       base = offset+int(ir-1,int64)*dl
+       do p=1,Hright%row(ir)%size
+          jr = Hright%row(ir)%cols(p)
+          src = offset+int(jr-1,int64)*dl
+          val = Hright%row(ir)%cvals(p)
+          do il=1,dl
+             Hv(base+il) = Hv(base+il)+val*v(src+il)
+          enddo
+       enddo
+    enddo
+  end subroutine local_kernel_c
+
+  subroutine apply_AxB_direct_c(Aop,Bop,row_offset,col_offset,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Aop,Bop
+    integer,intent(in)                 :: row_offset,col_offset
+    complex(8),intent(in)              :: v(:)
+    complex(8),intent(inout)           :: Hv(:)
+    complex(8),allocatable             :: C(:,:)
+    !
+    call check_factor(Aop,.true.)
+    call check_factor(Bop,.true.)
+    if(col_offset<0.or.col_offset+int(Aop%Ncol,int64)*Bop%Ncol>size(v,kind=int64))&
+         error stop "apply_AxB_direct: invalid col_offset or v size"
+    if(row_offset<0.or.row_offset+int(Aop%Nrow,int64)*Bop%Nrow>size(Hv,kind=int64))&
+         error stop "apply_AxB_direct: invalid row_offset or Hv size"
+    !
+    allocate(C(Aop%Nrow,Bop%Ncol))
+    call tensor_kernel_c(Aop,Bop,row_offset,col_offset,v,Hv,C)
+  end subroutine apply_AxB_direct_c
+
+  subroutine tensor_kernel_c(Aop,Bop,row_offset,col_offset,v,Hv,C)
+    type(sparse_matrix_csr),intent(in) :: Aop,Bop
+    integer,intent(in)                 :: row_offset,col_offset
+    complex(8),intent(in)              :: v(:)
+    complex(8),intent(inout)           :: Hv(:)
+    complex(8),intent(out)             :: C(Aop%Nrow,Bop%Ncol)
+    complex(8)                         :: val
+    integer                            :: ai,aj,bi,bj,p
+    integer(int64)                     :: base
+    !
+    ! C = Aop V. The left index is fast in both V and C.
+    C = 0d0
+    do bj=1,Bop%Ncol
+       base = col_offset+int(bj-1,int64)*Aop%Ncol
+       do ai=1,Aop%Nrow
+          do p=1,Aop%row(ai)%size
+             aj = Aop%row(ai)%cols(p)
+             val = Aop%row(ai)%cvals(p)
+             C(ai,bj) = C(ai,bj)+val*v(base+aj)
+          enddo
+       enddo
+    enddo
+    !
+    ! Hv += C transpose(Bop). Reverse terms already store adjoints.
+    do bi=1,Bop%Nrow
+       base = row_offset+int(bi-1,int64)*Aop%Nrow
+       do p=1,Bop%row(bi)%size
+          bj = Bop%row(bi)%cols(p)
+          val = Bop%row(bi)%cvals(p)
+          do ai=1,Aop%Nrow
+             Hv(base+ai) = Hv(base+ai)+val*C(ai,bj)
+          enddo
+       enddo
+    enddo
+  end subroutine tensor_kernel_c
+
+END MODULE ED_FACTORIZED_HxV

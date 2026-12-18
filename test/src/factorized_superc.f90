@@ -7,7 +7,8 @@ program factorized_superc
   USE ED_HAMILTONIAN_SUPERC_DIRECT_HxV, only: directMatVec_superc_main
   USE ED_HAMILTONIAN_SUPERC_STORED_HxV, only: ed_buildH_superc_main,spMatVec_superc_main
   USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
-  USE ED_VARS_GLOBAL, only: getBathStride
+  USE ED_VARS_GLOBAL, only: getBathStride,spHtimesV_cc
+  USE ED_FACTORIZED_HxV
   USE ED_CUT
   USE ED_BLOCKS
   USE ED_OPERATORS, only: Hleft,Hright,init_operators,delete_operators,&
@@ -20,6 +21,7 @@ program factorized_superc
   type(block),allocatable :: blocks(:)
   integer                 :: ib,ic,isector,nl,nr,fixture,checks,p,a,n
   real(8)                 :: err(2),raw,residual,hi,hbim
+  real(8)                 :: hv_errors(3,2,4)
   logical                 :: replicated
   complex(8),parameter    :: gap=(-0.2d0,0.17d0)
   !
@@ -54,6 +56,7 @@ program factorized_superc
   hfmode = .true.
   print *, "bath case imp_bath balanced direct-stored residual"
   checks = 0
+  hv_errors = 0d0
   do ib=1,size(baths)
      bath_type = baths(ib)
      replicated = ib>=3
@@ -135,6 +138,12 @@ program factorized_superc
      endif
   enddo
   print *, "sector/cut checks",checks
+  print *, "bath cut max-absolute relative-L2 Hermitian"
+  do ib=1,size(baths)
+     do ic=1,size(cuts)
+        print '(2a10,3es14.5)',baths(ib),cuts(ic),hv_errors(:,ic,ib)
+     enddo
+  enddo
 contains
   subroutine set_links(last)
     integer,intent(in) :: last
@@ -228,6 +237,8 @@ contains
     enddo
     if(any(perm==0).or.any(lookup/=0))error stop "incomplete signed permutation"
     !
+    call check_product(perm,phase)
+    !
     ! Compare the union of sparse supports, including inter-block entries.
     diff = 0d0
     do k=1,size(blocks)
@@ -293,6 +304,49 @@ contains
     call delete_operators()
     call delete_blocks(blocks)
   end subroutine check_rows
+
+  subroutine check_product(perm,phase)
+    integer,intent(in) :: perm(:),phase(:)
+    complex(8)         :: v(n),w(n),x(n,2),y(n,2),diff(n)
+    real(8)            :: errors(3),normw
+    integer            :: i,j
+    !
+    ! P maps factored coefficients to global Fock order.
+    call init_factorized_HxV(blocks,is_complex=.true.)
+    spHtimesV_cc => spMatVec_factorized_c
+    errors = 0d0
+    y = (3d0,-4d0)
+    do j=1,2
+       do i=1,n
+          v(i) = cmplx(sin(dble(i*j)),cos(dble(i+3*j)),8)
+       enddo
+       call spMatVec_superc_main(n,v,w)
+       x(:,j) = phase*v(perm)
+       if(j==1)then
+          call apply_factorized_HxV(x(:,j),y(:,j))
+       else
+          call spHtimesV_cc(n,x(:,j),y(:,j))
+       endif
+       diff = y(:,j)-phase*w(perm)
+       normw = max(norm2(abs(w)),epsilon(1d0))
+       errors(1) = max(errors(1),maxval(abs(diff)))
+       errors(2) = max(errors(2),norm2(abs(diff))/normw)
+    enddo
+    errors(3) = abs(dot_product(x(:,1),y(:,2))-dot_product(y(:,1),x(:,2)))/&
+         max(1d0,norm2(abs(x(:,1)))*norm2(abs(y(:,2))),norm2(abs(y(:,1)))*norm2(abs(x(:,2))))
+    if(.not.all(errors<=tol))then
+       print *,bath_type,cuts(ic),fixture,isector,errors
+       error stop "factorized H*v"
+    endif
+    hv_errors(:,ic,ib) = max(hv_errors(:,ic,ib),errors)
+    !
+    ! No contributions from a previous call may survive.
+    v = 0d0
+    call spHtimesV_cc(n,v,w)
+    if(any(w/=0d0))error stop "stale H*v"
+    nullify(spHtimesV_cc)
+    call delete_factorized_HxV()
+  end subroutine check_product
 
   subroutine check_elements()
     integer    :: off,t,i,j,b
