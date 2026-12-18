@@ -1,0 +1,149 @@
+MODULE ED_BLOCKS_MPI
+#ifdef _MPI
+  USE MPI
+  USE ED_BLOCKS, only: block
+  implicit none
+  private
+  !
+  ! init_blocks_MPI(blocks,comm) collectively replaces the layout for
+  ! identical, ordered blocks on a borrowed sector communicator.
+  ! mpiDimRight and mpiDimLeft count local columns of V and transpose(V).
+  ! mpiDim and mpiDimT count local coefficients in those two layouts.
+  ! mpiOffset counts preceding local coefficients in V, mpiVecDim is
+  ! their total. No sector maps are copied. Invalid layouts stop.
+  ! Call delete_blocks_MPI collectively before releasing comm or MPI.
+  public :: init_blocks_MPI,delete_blocks_MPI
+  integer,protected,public             :: mpiVecDim=0
+  integer,protected,public,allocatable :: mpiDimLeft(:),mpiDimRight(:)
+  integer,protected,public,allocatable :: mpiDim(:),mpiDimT(:),mpiOffset(:)
+  integer,protected,public,allocatable :: mpiNactive(:),mpiBlockComm(:)
+  integer                              :: parent=MPI_COMM_NULL,nproc=0,rank_id
+  integer,allocatable                  :: left(:),right(:),offset(:)
+  !
+  ! Collective simple transpose of real or complex a(nrow,qcol) into
+  ! b(ncol,qrow). Local column counts use the parent distribution.
+  ! Pass mpiBlockComm(q) or, for mixed blocks, the larger active group.
+  ! Null ranks own neither input nor output. Invalid extents stop.
+  public :: vector_transpose_MPI
+  interface vector_transpose_MPI
+     module procedure transpose_d,transpose_c
+  end interface
+  !
+  ! Collective scatter(global,local) and gather(local,global) on parent.
+  ! Global is in serial block order on rank zero and empty elsewhere.
+  ! Local has mpiVecDim entries, possibly zero. Wrong sizes stop.
+  ! No Fock permutation or fermionic sign is applied here.
+  public :: scatter_blocks_MPI,gather_blocks_MPI
+  interface scatter_blocks_MPI
+     module procedure scatter_d,scatter_c
+  end interface
+  interface gather_blocks_MPI
+     module procedure gather_d,gather_c
+  end interface
+contains
+  integer function extent(n,p)
+    integer,intent(in) :: n,p
+    extent = n/nproc+merge(1,0,p<mod(n,nproc))
+  end function extent
+
+  subroutine init_blocks_MPI(blocks,comm)
+    type(block),intent(in) :: blocks(:)
+    integer,intent(in)     :: comm
+    integer                :: q,n,color,ierr
+    integer(8)             :: total
+    !
+    n = size(blocks)
+    if(comm==MPI_COMM_NULL.or.n==0)error stop "init_blocks_MPI: invalid comm or blocks"
+    total = 0
+    do q=1,n
+       associate(b=>blocks(q))
+         if(min(b%DimLeft,b%DimRight)<1.or.b%Offset/=total)&
+              error stop "init_blocks_MPI: invalid block dimensions or offset"
+         total = total+int(b%DimLeft,8)*b%DimRight
+         if(total>huge(mpiVecDim))error stop "init_blocks_MPI: sector too large"
+       end associate
+    enddo
+    !
+    call delete_blocks_MPI()
+    parent = comm
+    call MPI_Comm_size(parent,nproc,ierr)
+    if(ierr/=MPI_SUCCESS)error stop "init_blocks_MPI: MPI_Comm_size"
+    call MPI_Comm_rank(parent,rank_id,ierr)
+    if(ierr/=MPI_SUCCESS)error stop "init_blocks_MPI: MPI_Comm_rank"
+    !
+    allocate(mpiDimLeft(n),mpiDimRight(n),mpiDim(n),mpiDimT(n),mpiOffset(n))
+    allocate(mpiNactive(n),mpiBlockComm(n))
+    left = blocks%DimLeft
+    right = blocks%DimRight
+    offset = blocks%Offset
+    do q=1,n
+       mpiDimLeft(q)  = extent(left(q),rank_id)
+       mpiDimRight(q) = extent(right(q),rank_id)
+       mpiDim(q)      = left(q)*mpiDimRight(q)
+       mpiDimT(q)     = right(q)*mpiDimLeft(q)
+       mpiOffset(q)   = mpiVecDim
+       mpiVecDim      = mpiVecDim+mpiDim(q)
+       !
+       ! Include ranks receiving data only after the transpose.
+       mpiNactive(q) = min(nproc,max(left(q),right(q)))
+       mpiBlockComm(q) = parent
+       if(mpiNactive(q)==nproc)cycle
+       color = merge(0,MPI_UNDEFINED,rank_id<mpiNactive(q))
+       call MPI_Comm_split(parent,color,rank_id,mpiBlockComm(q),ierr)
+       if(ierr/=MPI_SUCCESS)error stop "init_blocks_MPI: MPI_Comm_split"
+    enddo
+  end subroutine init_blocks_MPI
+
+  subroutine delete_blocks_MPI()
+    integer :: q,ierr
+    !
+    if(parent==MPI_COMM_NULL)return
+    do q=1,size(mpiBlockComm)
+       if(mpiNactive(q)==nproc.or.mpiBlockComm(q)==MPI_COMM_NULL)cycle
+       call MPI_Comm_free(mpiBlockComm(q),ierr)
+       if(ierr/=MPI_SUCCESS)error stop "delete_blocks_MPI: MPI_Comm_free"
+    enddo
+    deallocate(left,right,offset,mpiNactive,mpiBlockComm)
+    deallocate(mpiDimLeft,mpiDimRight,mpiDim,mpiDimT,mpiOffset)
+    mpiVecDim = 0
+    parent = MPI_COMM_NULL
+  end subroutine delete_blocks_MPI
+
+  subroutine check_vectors(ng,nl)
+    integer,intent(in) :: ng,nl
+    !
+    if(parent==MPI_COMM_NULL)error stop "check_vectors: missing MPI layout"
+    if(nl/=mpiVecDim)error stop "check_vectors: wrong local size"
+    if(ng/=merge(sum(left*right),0,rank_id==0))error stop "check_vectors: wrong global size"
+  end subroutine check_vectors
+
+  subroutine partition(q,counts,displs)
+    integer,intent(in)  :: q
+    integer,intent(out) :: counts(0:),displs(0:)
+    integer             :: p
+    !
+    do p=0,nproc-1
+       counts(p) = left(q)*extent(right(q),p)
+       displs(p) = offset(q)+left(q)*(p*(right(q)/nproc)+min(p,mod(right(q),nproc)))
+    enddo
+  end subroutine partition
+
+#define SCALAR real(8)
+#define DATATYPE MPI_DOUBLE_PRECISION
+#define TRANSPOSE_PROC transpose_d
+#define SCATTER_PROC scatter_d
+#define GATHER_PROC gather_d
+#include "blocks_mpi_impl.f90"
+#undef SCALAR
+#undef DATATYPE
+#undef TRANSPOSE_PROC
+#undef SCATTER_PROC
+#undef GATHER_PROC
+#define SCALAR complex(8)
+#define DATATYPE MPI_DOUBLE_COMPLEX
+#define TRANSPOSE_PROC transpose_c
+#define SCATTER_PROC scatter_c
+#define GATHER_PROC gather_c
+#include "blocks_mpi_impl.f90"
+#endif
+END MODULE ED_BLOCKS_MPI
