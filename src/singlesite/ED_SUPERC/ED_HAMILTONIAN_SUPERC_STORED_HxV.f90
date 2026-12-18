@@ -13,9 +13,6 @@ MODULE ED_HAMILTONIAN_SUPERC_STORED_HxV
 
   !>Sparse Mat-Vec product using stored sparse matrix 
   public  :: spMatVec_superc_main
-#ifdef _MPI
-  public  :: spMatVec_MPI_superc_main
-#endif
 
 
 
@@ -33,7 +30,7 @@ contains
     !
     ! Builds the sector Hamiltonian :math:`H` and save each term in a suitable sparse matrix instance for :f:var:`ed_total_ed` = :code:`True`. If the dimension :f:var:`dim` of the sector are smaller than :f:var:`lanc_dim_threshold` the global matrix is dumped to the optional variable :f:var:`hmat`.
     !
-    ! All the different electronic terms  are collected in the same sparse matrix, possibly using rows splitting and local / non-local blocks according to the :f:var:`MPI_Allgatherv` algorithm: 
+    ! Serial products and dense sector construction use the full Fock basis.
     !  * :math:`H_{\rm int} \rightarrow` :f:var:`sph0` : interaction part of the electronic Hamiltonian
     !  * :math:`H_{\rm imp} \rightarrow` :f:var:`sph0` : impurity part of the eletronic Hamiltonian 
     !  * :math:`H_{\rm bath} \rightarrow` :f:var:`sph0`: bath levels part of the eletronic Hamiltonian
@@ -256,7 +253,6 @@ contains
   !+------------------------------------------------------------------+
   !PURPOSE: Perform the matrix-vector product H*v used in the
   ! - serial cmplx(H)*cmplx(V)
-  ! - MPI cmplx(H)*cmplx(V)
   !+------------------------------------------------------------------+
   subroutine spMatVec_superc_main(Nloc,v,Hv)
     !
@@ -311,75 +307,7 @@ contains
   end subroutine spMatVec_superc_main
 
 
-#ifdef _MPI
-  subroutine spMatVec_mpi_superc_main(Nloc,v,Hv)
-    !
-    !
-    ! MPI parallel version of the matrix-vector product :math:`\vec{w}=H\times\vec{v}` used in P-Arpack/P-Lanczos algorithm.
-    ! This procedures applies one by one each term of the global Hamiltonian to a part of the vector own by the thread using the stored sparse matrices.
-    !
-    integer                             :: Nloc !Local dimension of the vector chunk. :code:`size(v)=Nloc` with :math:`\sum_p` :f:var:`Nloc` = :f:var:`Dim`
-    complex(8),dimension(Nloc)          :: v    !input vector part (passed by P-Arpack/P-Lanczos) :math:`\vec{v}`
-    complex(8),dimension(Nloc)          :: Hv   !!output vector (required by P-Arpack/P-Lanczos) :math:`\vec{w}`
-    complex(8)                          :: val
-    integer                             :: i,j,mpiIerr,iph,jp, i_el,j_el, i_loc,j_loc,dimel_loc,j_max
-    integer                             :: N,MpiShift
-    complex(8),dimension(:),allocatable :: vin
-    integer,allocatable,dimension(:)    :: Counts,Offset
-    !
-    !
-    if(MpiComm==MPI_UNDEFINED)stop "spHtimesV_mpi_cc ERRROR: MpiComm = MPI_UNDEFINED"
-    if(.not.MpiStatus)stop "spMatVec_mpi_cc ERROR: MpiStatus = F"
-    !if(DimPh>1) stop "ERROR: MPI superc phonon (Nph>0) is not supported"
-    !
-    MpiRank = get_Rank_MPI(MpiComm)
-    MpiSize = get_Size_MPI(MpiComm)
-    !
-    N = 0
-    call AllReduce_MPI(MpiComm,Nloc,N)
-    !
-    !Evaluate the local contribution: Hv_loc = Hloc*v
-    MpiShift = spH0%Ishift
-    Hv=0d0
-    do i_loc=1,Nloc
-       !TO CHECK
-       iph  = (MpiShift +i_loc-1)/DimEl +1 !GLOBAL/LOCAL phonon index
-       i_el = mod(MpiShift +i_loc-1,DimEl) +1 !GLOBAL electron index
-       local: do j_loc=1,spH0%loc(i_loc)%Size
-          j = spH0%loc(i_loc)%cols(j_loc)
-          Hv(i_loc) = Hv(i_loc) + spH0%loc(i_loc)%cvals(j_loc)*v(j-MpiShift)
-       end do local
-    end do
-    !
-    allocate(Counts(0:MpiSize-1)) ; Counts(0:)=0
-    allocate(Offset(0:MpiSize-1)) ; Offset(0:)=0
-    !
-    ! Count(i_cpu) = number of elements in the i_cpu-th CPU
-    Counts(0:)        = N/MpiSize
-    Counts(MpiSize-1) = N/MpiSize+mod(N,MpiSize)
-    !
-    do i=1,MpiSize-1
-       Offset(i) = Counts(i-1) + Offset(i-1)
-    enddo
-    !
-    allocate(vin(N)) ; vin = zero
-    !GATHERVECTOR
-    call MPI_Allgatherv(&
-         v(1:Nloc),Nloc,MPI_Double_Complex,&
-         vin      ,Counts,Offset,MPI_Double_Complex,&
-         MpiComm,MpiIerr)
-    ! El,Ph and El-Ph Part
-    do i_loc=1,Nloc                 !==spH0%Nrow
-       iph  = (i_loc+MpiShift-1)/DimEl +1
-       i_el = mod(i_loc+MpiShift-1,DimEl) +1
-       matmul: do j_loc=1,spH0%row(i_loc)%Size
-          j = spH0%row(i_loc)%cols(j_loc)
-          Hv(i_loc) = Hv(i_loc) + spH0%row(i_loc)%cvals(j_loc)*vin(j)
-       end do matmul
-    end do
-    !
-  end subroutine spMatVec_mpi_superc_main
-#endif
+
 
 
 

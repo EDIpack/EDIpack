@@ -5,6 +5,9 @@ module ED_EIGENSPACE
   USE ED_VARS_GLOBAL
   USE ED_AUX_FUNX
   USE ED_SECTOR
+#ifdef _MPI
+  USE ED_BLOCKS_MPI, only: restore_block_state
+#endif
   implicit none
   private
 
@@ -18,6 +21,7 @@ module ED_EIGENSPACE
      !
      !A single element of the linked list :f:var:`sparse_espace`. The :f:var:`sparse_estate` gather all the information relative to a single eigen-state of the Hamiltonian spectrum. It includes a logical :f:var:`itwin` and pointer :f:var:`twin` to identiy  the equivalent state in the twin sector, i.e. a degenerate state with opposite quantum numbers, without actually storing the eigenvector. 
      !
+     integer                             :: layout(2)=0   ! [Nleft,active ranks], zero for Fock order
      integer                             :: sector        !Symmetry sector index
      real(8)                             :: e             !energy of the eigen-state, used to order the list
      real(8),dimension(:),allocatable    :: dvec          !double precision eigen-vector
@@ -47,6 +51,8 @@ module ED_EIGENSPACE
      module procedure :: es_insert_state_c
   end interface es_insert_state
 
+  ! Optional complex layout(2) stores [Nleft,active ranks] for MPI
+  ! SUPERC block vectors. Omit for standard Fock chunks.
   interface es_add_state
      !
      !Insert a :f:var:`sparse_estate` into the :f:var:`sparse_espace` using :f:var:`e`, :f:var:`vec`, :f:var:`sector` and optionally a :f:var:`itwin` label optionally  filling the list  respecting the energy threshold limit. 
@@ -277,7 +283,8 @@ contains        !some routine to perform simple operation on the lists
     endif
   end subroutine es_add_state_d
 
-  subroutine es_add_state_c(espace,e,vec,sector,twin,size,verbose)
+  subroutine es_add_state_c(espace,e,vec,sector,twin,size,verbose,layout)
+    integer,intent(in),optional       :: layout(2)
     type(sparse_espace),intent(inout) :: espace
     real(8),intent(in)                :: e
     complex(8),dimension(:),intent(in):: vec
@@ -294,16 +301,16 @@ contains        !some routine to perform simple operation on the lists
     verb_=.false.;if(present(verbose))verb_=verbose
     if(present(size))then !if present size add respecting the size constraint.
        if(espace%size<size)then
-          call es_insert_state_c(espace,e,vec,sector,twin_)
+          call es_insert_state_c(espace,e,vec,sector,twin_,layout)
        else
           if(e < es_return_energy(espace))then
              if(verb_)print*,"found a new state:"
              call es_pop_state(espace)
-             call es_insert_state_c(espace,e,vec,sector,twin_)
+             call es_insert_state_c(espace,e,vec,sector,twin_,layout)
           endif
        endif
     else                      !else add normally
-       call es_insert_state_c(espace,e,vec,sector,twin_)
+       call es_insert_state_c(espace,e,vec,sector,twin_,layout)
     endif
   end subroutine es_add_state_c
 
@@ -367,7 +374,8 @@ contains        !some routine to perform simple operation on the lists
     if(associated(c))nullify(c)
   end subroutine es_insert_state_d
 
-  subroutine es_insert_state_c(space,e,vec,sector,twin)
+  subroutine es_insert_state_c(space,e,vec,sector,twin,layout)
+    integer,intent(in),optional        :: layout(2)
     type(sparse_espace),intent(inout)  :: space
     real(8),intent(in)                 :: e
     complex(8),dimension(:),intent(in) :: vec
@@ -389,6 +397,7 @@ contains        !some routine to perform simple operation on the lists
     if(e < space%emin)space%emin=e
     allocate(p%next%cvec(size(vec)))
     p%next%cvec = vec
+    if(present(layout))p%next%layout = layout
     p%next%itwin=.false.
     p%next%sector=sector
     space%size = space%size+1
@@ -839,6 +848,7 @@ contains        !some routine to perform simple operation on the lists
        endif
        Vector = zero
        call gather_vector_MPI(MpiComm,c%cvec,Vector)
+       if(MpiMaster.and.c%layout(2)>0)call restore_block_state(c%sector,c%layout,Vector)
     else
        !
        if(MpiMaster)then
@@ -850,6 +860,7 @@ contains        !some routine to perform simple operation on the lists
        endif
        Vtmp = zero
        call gather_vector_MPI(MpiComm,c%twin%cvec,Vtmp)
+       if(MpiMaster.and.c%twin%layout(2)>0)call restore_block_state(c%twin%sector,c%twin%layout,Vtmp)
        if(MpiMaster)then
           allocate(Vector(Ndim))
           forall(i=1:Dim)Vector(i) = Vtmp(Order(i))

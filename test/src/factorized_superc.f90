@@ -11,6 +11,12 @@ program factorized_superc
 #ifdef _MPI
   USE MPI
   USE ED_BLOCKS_MPI
+  USE ED_INPUT_VARS, only: ed_mpi_cut,lanc_ngfiter
+  USE ED_VARS_GLOBAL, only: MpiComm,MpiComm_Global,MpiRank,MpiSize,MpiMaster
+  USE ED_HAMILTONIAN_SUPERC, only: build_Hv_sector_superc,delete_Hv_sector_superc,&
+       vecDim_Hv_sector_superc,superc_comm,tridiag_Hv_sector_superc
+  USE ED_EIGENSPACE, only: sparse_espace,es_init_espace,es_add_state,es_return_cvector,es_delete_espace
+  USE SF_SP_LINALG, only: sp_eigh
 #endif
   USE ED_FACTORIZED_HxV
   USE ED_CUT
@@ -31,10 +37,11 @@ program factorized_superc
   !
 #ifdef _MPI
   integer :: rank,ierr
-  real(8) :: mpi_errors(3,2,4)
+  real(8) :: mpi_errors(3,2,4),max_residual=0d0,max_moment=0d0
   !
   call MPI_Init(ierr)
   call MPI_Comm_rank(MPI_COMM_WORLD,rank,ierr)
+  lanc_ngfiter = 5
   mpi_errors = 0
 #endif
   ed_mode = "superc"
@@ -133,8 +140,16 @@ program factorized_superc
            enddo
            call check_direct()
            call sp_delete_matrix(spH0)
-           call set_links(Norb)
            call delete_sector(Hsector)
+#ifdef _MPI
+           ! Near the edge, PARPACK often needs a reduced communicator.
+           if(fixture==1.and.isector==2*Ns-1)then
+              do ic=1,size(cuts)
+                 call check_solver()
+              enddo
+           endif
+#endif
+           call set_links(Norb)
         enddo
         print '(a8,i2,4es13.4)',bath_type,fixture,err,raw,residual
         if(.not.all(err<=tol))error stop "factorization"
@@ -151,6 +166,7 @@ program factorized_superc
   enddo
 #ifdef _MPI
   if(rank==0)then
+     print *, "Max Fock residual and first Krylov moment error",max_residual,max_moment
      print *, "MPI relative serial, relative stored, absolute stored"
      do ib=1,size(baths)
         do ic=1,size(cuts)
@@ -168,6 +184,70 @@ program factorized_superc
      enddo
   enddo
 contains
+#ifdef _MPI
+  subroutine check_solver()
+    type(sparse_espace)      :: states
+    complex(8),allocatable   :: eig(:,:),v(:),seed(:)
+    complex(8)               :: w(n)
+    real(8),allocatable      :: alpha(:),beta(:)
+    real(8)                  :: energy(1),weight,delta
+    integer                  :: layout(2),nloc,i
+    !
+    MpiComm = MPI_COMM_WORLD
+    MpiComm_Global = MpiComm
+    MpiRank = rank
+    MpiMaster = rank==0
+    MpiStatus = .true.
+    call MPI_Comm_size(MpiComm,MpiSize,ierr)
+    ed_mpi_cut = cuts(ic)
+    call build_Hv_sector_superc(isector,min_local=12,layout=layout)
+    nloc = vecDim_Hv_sector_superc(isector)
+    allocate(eig(nloc,1))
+    eig = 0
+    energy = 0
+    if(superc_comm/=MPI_COMM_NULL)then
+       if(nloc<12)error stop "invalid PARPACK size"
+       call sp_eigh(superc_comm,spHtimesV_cc,energy,eig,12,1000,tol=1d-13)
+    else
+       if(nloc/=0)error stop "inactive rank"
+    endif
+    call delete_Hv_sector_superc()
+    call MPI_Bcast(energy,1,MPI_DOUBLE_PRECISION,0,MpiComm,ierr)
+    !
+    ! Retrieve after cleanup, with the input cut deliberately changed.
+    states = es_init_espace()
+    call es_add_state(states,energy(1),eig(:,1),isector,layout=layout)
+    ed_mpi_cut = cuts(3-ic)
+    call es_return_cvector(MpiComm,states,1,v)
+    call es_delete_espace(states)
+    ed_mpi_cut = cuts(ic)
+    allocate(seed(n))
+    seed = [(cmplx(sin(dble(i)),cos(dble(i)),8),i=1,n)]
+    call tridiag_Hv_sector_superc(isector,seed,alpha,beta,weight)
+    !
+    ! Compare with the serial stored operator in the original Fock basis.
+    MpiStatus = .false.
+    MpiIstart = 1
+    MpiIend = n
+    MpiIshift = 0
+    if(rank==0)then
+       call build_sector(isector,Hsector)
+       call ed_buildH_superc_main(isector)
+       call spMatVec_superc_main(n,v,w)
+       delta = norm2(abs(w-energy(1)*v))/max(1d0,abs(energy(1)))
+       if(.not.(delta<1d-10.and.abs(norm2(abs(v))-1d0)<tol))error stop "Fock residual"
+       max_residual = max(max_residual,delta)
+       call spMatVec_superc_main(n,seed,w)
+       delta = abs(alpha(1)-real(dot_product(seed,w),8))
+       if(.not.(delta<tol))error stop "Krylov seed"
+       max_moment = max(max_moment,delta)
+       call sp_delete_matrix(spH0)
+       call delete_sector(Hsector)
+    endif
+    MpiMaster = .true.
+  end subroutine check_solver
+#endif
+
   subroutine set_links(last)
     integer,intent(in) :: last
     integer            :: j,t,site

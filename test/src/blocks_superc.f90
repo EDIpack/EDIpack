@@ -47,6 +47,7 @@ program blocks_superc
 contains
   subroutine check_basis()
     integer :: k,offset,j,up,dw,l,r,il,ir,q,pos,phase
+    integer,allocatable :: perm(:)
     integer :: packed(reference%DimEl)
     !
     offset = 0
@@ -80,6 +81,8 @@ contains
        phase = (-1)**(popcnt(ishft(up,-nl))*popcnt(ibits(dw,0,nl)))
        packed(pos) = phase*j
     enddo
+    call build_block_permutation(reference,blocks,nl,nr,perm)
+    if(any(packed/=perm))error stop "signed permutation"
     if(any(packed==0))error stop "incomplete basis"
     !
     ! Reassemble in ED order and count crossings one down bit at a time.

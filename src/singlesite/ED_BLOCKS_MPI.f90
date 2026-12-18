@@ -1,7 +1,7 @@
 MODULE ED_BLOCKS_MPI
 #ifdef _MPI
   USE MPI
-  USE ED_BLOCKS, only: block
+  USE ED_BLOCKS, only: block,fock_to_blocks,blocks_to_fock
   implicit none
   private
   !
@@ -50,7 +50,94 @@ MODULE ED_BLOCKS_MPI
   interface gather_blocks_MPI
      module procedure gather_d,gather_c
   end interface
+  ! Local planning on replicated blocks. Return the largest prefix of
+  ! up to np ranks with at least required coefficients each, or zero.
+  ! dmin,dmax are extrema at that size, both zero for no feasible group.
+  public :: plan_blocks_MPI
+  ! Root only, after gathering native rank chunks with gather_vector_MPI.
+  ! Recover one complex Fock vector in place from saved [Nleft,active].
+  ! Independent of the current sector communicator and input cut.
+  public :: restore_block_state
+  ! Collective signed conversions on the active sector communicator.
+  ! Root owns perm and the full Fock vector. Others pass empty arrays.
+  ! Local vectors have mpiVecDim entries. Invalid sizes stop.
+  public :: scatter_fock_MPI,gather_fock_MPI
+  interface scatter_fock_MPI
+     module procedure scatter_fock_d,scatter_fock_c
+  end interface
+  interface gather_fock_MPI
+     module procedure gather_fock_d,gather_fock_c
+  end interface
 contains
+  subroutine plan_blocks_MPI(blocks,np,required,active,dmin,dmax)
+    type(block),intent(in) :: blocks(:)
+    integer,intent(in)     :: np,required
+    integer,intent(out)    :: active,dmin,dmax
+    integer                :: low,high,mid
+    integer(8)             :: total
+    !
+    if(np<1.or.required<1.or.size(blocks)==0)error stop "plan_blocks_MPI: invalid input"
+    if(any(blocks%DimLeft<1.or.blocks%DimRight<1))error stop "plan_blocks_MPI: dimensions"
+    total = sum(int(blocks%DimLeft,8)*blocks%DimRight)
+    if(total>huge(np))error stop "plan_blocks_MPI: sector too large"
+    !
+    ! The last rank gets no remainder columns, the first gets all extras.
+    low = 0
+    high = min(np,int(total)/required)
+    do while(low<high)
+       mid = low+(high-low)/2+1
+       if(sum(blocks%DimLeft*(blocks%DimRight/mid))>=required)then
+          low = mid
+       else
+          high = mid-1
+       endif
+    enddo
+    active = low
+    dmin = 0
+    dmax = 0
+    if(active==0)return
+    dmin = sum(blocks%DimLeft*(blocks%DimRight/active))
+    dmax = sum(blocks%DimLeft*(1+(blocks%DimRight-1)/active))
+  end subroutine plan_blocks_MPI
+
+  subroutine restore_block_state(isector,layout,v)
+    USE ED_BLOCKS, only: build_blocks,build_block_permutation,delete_blocks
+    USE ED_VARS_GLOBAL, only: sector,Ns
+    USE ED_SECTOR, only: build_sector,delete_sector
+    integer,intent(in)       :: isector,layout(2)
+    complex(8),intent(inout) :: v(:)
+    type(block),allocatable  :: blocks(:)
+    type(sector)             :: basis
+    integer,allocatable      :: perm(:)
+    complex(8),allocatable   :: packed(:)
+    integer                  :: nl,np,p,q,l,r,n,first,pos
+    !
+    nl = layout(1)
+    np = layout(2)
+    if(np<1)error stop "restore_block_state: invalid active group"
+    call build_sector(isector,basis)
+    if(size(v)/=basis%DimEl)error stop "restore_block_state: vector size"
+    call build_blocks(isector,nl,Ns-nl,blocks)
+    call build_block_permutation(basis,blocks,nl,Ns-nl,perm)
+    call delete_sector(basis)
+    !
+    ! Undo rank concatenation before applying the signed permutation.
+    allocate(packed(size(v)))
+    pos = 0
+    do p=0,np-1
+       do q=1,size(blocks)
+          l = blocks(q)%DimLeft
+          r = blocks(q)%DimRight
+          n = l*(r/np+merge(1,0,p<mod(r,np)))
+          first = blocks(q)%Offset+l*(p*(r/np)+min(p,mod(r,np)))+1
+          packed(first:first+n-1) = v(pos+1:pos+n)
+          pos = pos+n
+       enddo
+    enddo
+    call blocks_to_fock(perm,packed,v)
+    call delete_blocks(blocks)
+  end subroutine restore_block_state
+
   integer function extent(n,p)
     integer,intent(in) :: n,p
     extent = n/nproc+merge(1,0,p<mod(n,nproc))
@@ -177,6 +264,8 @@ contains
 #define recvbuf recv_d
 #define IS_COMPLEX .false.
 #define TRANSPOSE_PROC transpose_d
+#define SCATTER_FOCK scatter_fock_d
+#define GATHER_FOCK gather_fock_d
 #define SCATTER_PROC scatter_d
 #define GATHER_PROC gather_d
 #include "blocks_mpi_impl.f90"
@@ -186,6 +275,8 @@ contains
 #undef recvbuf
 #undef IS_COMPLEX
 #undef TRANSPOSE_PROC
+#undef SCATTER_FOCK
+#undef GATHER_FOCK
 #undef SCATTER_PROC
 #undef GATHER_PROC
 #define SCALAR complex(8)
@@ -194,6 +285,8 @@ contains
 #define recvbuf recv_c
 #define IS_COMPLEX .true.
 #define TRANSPOSE_PROC transpose_c
+#define SCATTER_FOCK scatter_fock_c
+#define GATHER_FOCK gather_fock_c
 #define SCATTER_PROC scatter_c
 #define GATHER_PROC gather_c
 #include "blocks_mpi_impl.f90"

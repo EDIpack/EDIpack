@@ -2,7 +2,9 @@ program blocks_mpi_superc
   USE MPI
   USE ED_BLOCKS_MPI
   USE ED_INPUT_VARS,  only: ed_mode,Nph,Norb,Nbath,lanc_ngfiter
-  USE ED_VARS_GLOBAL, only: Ns,getSz,getDim
+  USE ED_VARS_GLOBAL, only: Ns,getSz,getDim,sector,getSector,DimPh,Ns_Ud
+  USE ED_SECTOR, only: build_sector,delete_sector,twin_sector_order
+  USE ED_EIGENSPACE, only: sparse_espace,es_init_espace,es_add_state,es_return_cvector,es_delete_espace
   USE ED_SETUP,       only: get_superc_sector_dimension
   USE ED_CUT
   USE ED_BLOCKS
@@ -20,6 +22,8 @@ program blocks_mpi_superc
   call MPI_Comm_rank(comm,rank,ierr)
   ed_mode = "superc"
   Nph = 0
+  DimPh = 1
+  Ns_Ud = 1
   lanc_ngfiter = 10
   Norb = 2
   checks = 0
@@ -28,20 +32,22 @@ program blocks_mpi_superc
      do Nbath=0,3
         Ns = Norb+Norb*Nbath
         if(baths(ib)=="hybrid")Ns = Norb+Nbath
-        allocate(getSz(2*Ns+1),getDim(2*Ns+1))
+        allocate(getSz(2*Ns+1),getDim(2*Ns+1),getSector(-Ns:Ns,1))
         do isector=1,2*Ns+1
            getSz(isector) = isector-Ns-1
+           getSector(getSz(isector),1) = isector
            getDim(isector) = get_superc_sector_dimension(getSz(isector))
            do ic=1,size(cuts)
               call get_cut(Ns,Norb,baths(ib),cuts(ic),nl,nr)
               call build_blocks(isector,nl,nr,blocks)
               call init_blocks_MPI(blocks,comm)
               call check_layout()
+              call check_fock()
               checks = checks+1
               states = states+getDim(isector)
            enddo
         enddo
-        deallocate(getSz,getDim)
+        deallocate(getSz,getDim,getSector)
      enddo
   enddo
   call delete_blocks_MPI()
@@ -51,6 +57,75 @@ program blocks_mpi_superc
   call MPI_Comm_free(comm,ierr)
   call MPI_Finalize(ierr)
 contains
+  subroutine check_fock()
+    type(sector)           :: basis
+    type(sparse_espace)    :: states
+    complex(8),allocatable :: restored(:)
+    integer,allocatable    :: order(:)
+    integer,allocatable    :: perm(:)
+    integer                :: i,ng,required,active,lo,hi,p,r,counts(np),best
+    real(8),allocatable    :: g(:),v(:)
+    complex(8),allocatable :: z(:),w(:)
+    !
+    ! Enumerate candidate process counts independently.
+    do required=1,5
+       best = 0
+       do p=1,np
+          do r=0,p-1
+             counts(r+1) = sum(blocks%DimLeft*((blocks%DimRight+p-1-r)/p))
+          enddo
+          if(minval(counts(:p))>=required)best = p
+       enddo
+       call plan_blocks_MPI(blocks,np,required,active,lo,hi)
+       if(active/=best)error stop "active ranks"
+       if(active==0)cycle
+       do r=0,active-1
+          counts(r+1) = sum(blocks%DimLeft*((blocks%DimRight+active-1-r)/active))
+       enddo
+       if(lo/=minval(counts(:active)).or.hi/=maxval(counts(:active)))error stop "local extrema"
+    enddo
+    !
+    ng = merge(getDim(isector),0,rank==0)
+    if(rank==0)then
+       call build_sector(isector,basis)
+       call build_block_permutation(basis,blocks,nl,nr,perm)
+       call delete_sector(basis)
+    else
+       allocate(perm(0))
+    endif
+    allocate(g(ng),z(ng),v(mpiVecDim),w(mpiVecDim))
+    do i=1,ng
+       g(i) = i
+       z(i) = cmplx(i,-i,8)
+    enddo
+    call scatter_fock_MPI(perm,g,v)
+    call scatter_fock_MPI(perm,z,w)
+    ! Native eigenstates must be converted before the spin exchange.
+    if(getSz(isector)==1)then
+       states = es_init_espace()
+       call es_add_state(states,0d0,w,isector,twin=.true.,layout=[nl,np])
+       call es_return_cvector(comm,states,1,restored)
+       if(rank==0)then
+          if(any(restored/=z))error stop "native eigenstate"
+       endif
+       deallocate(restored)
+       call es_return_cvector(comm,states,2,restored)
+       if(rank==0)then
+          allocate(order(ng))
+          call twin_sector_order(isector,order)
+          if(any(restored/=z(order)))error stop "native twin"
+       endif
+       call es_delete_espace(states)
+    endif
+    g = 0
+    z = 0
+    call gather_fock_MPI(perm,v,g)
+    call gather_fock_MPI(perm,w,z)
+    do i=1,ng
+       if(g(i)/=i.or.z(i)/=cmplx(i,-i,8))error stop "Fock round trip"
+    enddo
+  end subroutine check_fock
+
   subroutine check_layout()
     integer                 :: ng,i,j,k,l,r,x,y,pos,idx,start,active,p
     real(8),allocatable     :: g(:),v(:),a(:,:),t(:,:)

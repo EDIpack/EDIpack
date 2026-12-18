@@ -1,3 +1,27 @@
+  subroutine SCATTER_FOCK(perm,global,local)
+    integer,intent(in) :: perm(:)
+    SCALAR,intent(in)  :: global(:)
+    SCALAR,intent(out) :: local(:)
+    SCALAR,allocatable :: packed(:)
+    !
+    call check_vectors(size(global),size(local))
+    allocate(packed(size(global)))
+    call fock_to_blocks(perm,global,packed)
+    call SCATTER_PROC(packed,local)
+  end subroutine SCATTER_FOCK
+
+  subroutine GATHER_FOCK(perm,local,global)
+    integer,intent(in) :: perm(:)
+    SCALAR,intent(in)  :: local(:)
+    SCALAR,intent(out) :: global(:)
+    SCALAR,allocatable :: packed(:)
+    !
+    call check_vectors(size(global),size(local))
+    allocate(packed(size(global)))
+    call GATHER_PROC(local,packed)
+    call blocks_to_fock(perm,packed,global)
+  end subroutine GATHER_FOCK
+
   subroutine SCATTER_PROC(global,local)
     SCALAR,intent(in)  :: global(:)
     SCALAR,intent(out) :: local(:)

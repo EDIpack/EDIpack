@@ -74,7 +74,7 @@ contains
     integer                :: nup,ndw,isector,dim,dimel
     integer                :: isect,izero,sz,nt
     integer                :: i,j,iter,unit,vecDim
-    integer                :: Nitermax,Neigen,Nblock
+    integer                :: Nitermax,Neigen,Nblock,required,layout(2)
     real(8)                :: oldzero,enemin,Ei,Jz
     real(8),allocatable    :: eig_values(:)
     complex(8),allocatable :: eig_basis(:,:),eig_basis_tmp(:,:)
@@ -116,7 +116,12 @@ contains
           Nblock   = 1
        end select
        !
-       lanc_solve  = .true.
+       layout = 0
+       required = 1
+       ! The complex PARPACK wrapper caps NCV at the smallest local
+       ! dimension. Preserve the requested Krylov space on every rank.
+       if(MpiStatus.and.lanc_method/="lanczos")required = max(Nblock,Neigen+2)
+       lanc_solve = dim>=required
        if(Neigen==dim)lanc_solve=.false.
        if(dim<=max(lanc_dim_threshold,MPISIZE))lanc_solve=.false.
        !
@@ -145,12 +150,15 @@ contains
        if(lanc_solve)then
           allocate(eig_values(Neigen)) ; eig_values=0d0 
           !
-          call build_Hv_sector_superc(isector)
+          call build_Hv_sector_superc(isector,min_local=required,layout=layout)
           !
           vecDim = vecDim_Hv_sector_superc(isector)
           allocate(eig_basis(vecDim,Neigen))
           eig_basis=zero
           !
+#ifdef _MPI
+          if(.not.MpiStatus.or.superc_comm/=MPI_COMM_NULL)then
+#endif
           select case (lanc_method)
           case default       !use P-ARPACK
 #ifdef _DEBUG
@@ -158,7 +166,7 @@ contains
 #endif
 #ifdef _MPI
              if(MpiStatus)then
-                call sp_eigh(MpiComm,spHtimesV_cc,eig_values,eig_basis,&
+                call sp_eigh(superc_comm,spHtimesV_cc,eig_values,eig_basis,&
                      Nblock,&
                      Nitermax,&
                      tol=lanc_tolerance,&
@@ -185,7 +193,7 @@ contains
 #endif
 #ifdef _MPI
              if(MpiStatus)then
-                call sp_lanc_eigh(MpiComm,spHtimesV_cc,eig_values(1),eig_basis(:,1),Nitermax,&
+                call sp_lanc_eigh(superc_comm,spHtimesV_cc,eig_values(1),eig_basis(:,1),Nitermax,&
                      iverbose=(ed_verbose>4),threshold=lanc_tolerance)
              else
                 call sp_lanc_eigh(spHtimesV_cc,eig_values(1),eig_basis(:,1),Nitermax,&
@@ -196,6 +204,9 @@ contains
                   iverbose=(ed_verbose>4),threshold=lanc_tolerance)
 #endif
           end select
+#ifdef _MPI
+          endif
+#endif
           !
           if(MpiMaster.AND.ed_verbose>3)write(LOGfile,*)""
           call delete_Hv_sector_superc()
@@ -242,7 +253,7 @@ contains
 #endif
        if(finiteT)then
           do i=1,Neigen
-             call es_add_state(state_list,eig_values(i),eig_basis(:,i),isector,twin=Tflag,size=lanc_nstates_total)
+             call es_add_state(state_list,eig_values(i),eig_basis(:,i),isector,twin=Tflag,size=lanc_nstates_total,layout=layout)
           enddo
        else
           do i=1,Neigen
@@ -250,10 +261,10 @@ contains
              if (enemin < oldzero-10d0*gs_threshold)then
                 oldzero=enemin
                 call es_free_espace(state_list)
-                call es_add_state(state_list,enemin,eig_basis(:,i),isector,twin=Tflag)
+                call es_add_state(state_list,enemin,eig_basis(:,i),isector,twin=Tflag,layout=layout)
              elseif(abs(enemin-oldzero) <= gs_threshold)then
                 oldzero=min(oldzero,enemin)
-                call es_add_state(state_list,enemin,eig_basis(:,i),isector,twin=Tflag)
+                call es_add_state(state_list,enemin,eig_basis(:,i),isector,twin=Tflag,layout=layout)
              endif
           enddo
        endif

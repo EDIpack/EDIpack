@@ -256,6 +256,7 @@ MODULE ED_INPUT_VARS
   !If :code:`T` then :f:var:`lanc_nstates_total` must be greater than 1.
   ! :Default ed_finite_temp:`F`
   !
+  character(len=16)    :: ed_mpi_cut="balanced" ! SUPERC MPI electronic cut
   logical              :: ed_sparse_H        !
   !Flag to select  storage of the Fock space Hamiltonian as a sparse matrix
   ! * :code:`T` : :math:`H` is stored. CPU intensive
@@ -666,6 +667,8 @@ contains
     call parse_input_variable(ed_finite_temp,"ED_FINITE_TEMP",INPUTunit,default=.false.,comment="flag to select finite temperature method. note that if T then lanc_nstates_total must be > 1")
     call parse_input_variable(ed_sectors,"ED_SECTORS",INPUTunit,default=.false.,comment="flag to reduce sector scan for the spectrum to specific sectors +/- ed_sectors_shift.")
     call parse_input_variable(ed_sectors_shift,"ED_SECTORS_SHIFT",INPUTunit,1,comment="shift to ed_sectors")
+    call parse_input_variable(ed_mpi_cut,"ED_MPI_CUT",INPUTunit,default="balanced",&
+         comment="SUPERC MPI bipartition: imp_bath or balanced")
     call parse_input_variable(ed_sparse_H,"ED_SPARSE_H",INPUTunit,default=.true.,comment="flag to select  storage of sparse matrix H (mem--, cpu++) if TRUE, or direct on-the-fly H*v product (mem++, cpu--) if FALSE ")
     !
     !
@@ -784,6 +787,10 @@ contains
       case default ; STOP "ed_read_input: ed_mode "//trim(ed_mode)//" not valid"
     end select
     
+    ed_mpi_cut = to_lower(trim(ed_mpi_cut))
+    if(ed_mpi_cut/="imp_bath".and.ed_mpi_cut/="balanced")&
+         error stop "ed_read_input: invalid ED_MPI_CUT"
+
     select case (to_lower(trim(lanc_method)))
       case("arpack","lanczos","dvdson")
       case default ; STOP "ed_read_input: lanc_method "//trim(lanc_method)//" not valid"

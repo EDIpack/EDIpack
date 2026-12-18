@@ -1,7 +1,8 @@
 MODULE ED_BLOCKS
   !:synopsis: Electronic sector decomposition across a contiguous cut.
   USE ED_INPUT_VARS,  only: ed_mode,Nph,Norb
-  USE ED_VARS_GLOBAL, only: sector_map,Ns,getSz,getDim
+  USE ED_VARS_GLOBAL, only: sector,sector_map,Ns,getSz,getDim
+  USE ED_AUX_FUNX, only: binary_search
   USE ED_SECTOR,      only: map_allocate,map_deallocate
   USE ED_SETUP,       only: binomial => get_normal_sector_dimension
   implicit none
@@ -33,7 +34,128 @@ MODULE ED_BLOCKS
   ! Return the one-based index of Qleft(2), or zero if absent.
   public :: get_block_index
   !
+  ! Build signed Fock indices for consecutive block coefficients.
+  ! Input is a SUPERC sector and the matching electronic cut, Nph=0.
+  ! Invalid maps or dimensions stop. No MPI calls, root only is enough.
+  public :: build_block_permutation
+  !
+  ! Convert distinct full real or complex vectors of length size(perm).
+  ! perm(f)=sign*index maps block entry f to the original Fock entry.
+  ! Require a signed bijection. Invalid indices or vector sizes stop.
+  public :: fock_to_blocks,blocks_to_fock
+  interface fock_to_blocks
+     module procedure pack_d,pack_c
+  end interface
+  interface blocks_to_fock
+     module procedure unpack_d,unpack_c
+  end interface
 contains
+  subroutine build_block_permutation(basis,blocks,nleft,nright,perm)
+    type(sector),intent(in)          :: basis
+    type(block),intent(in)           :: blocks(:)
+    integer,intent(in)               :: nleft,nright
+    integer,allocatable,intent(out)  :: perm(:)
+    integer                          :: k,il,ir,l,r,ld,rup,up,dw,i,f
+    logical,allocatable              :: seen(:)
+    !
+    if(ed_mode/="superc".or.Nph/=0)error stop "build_block_permutation: unsupported sector"
+    if(nleft<Norb.or.nright<0.or.nleft+nright/=Ns.or.Ns>(bit_size(0)-1)/2)&
+         error stop "build_block_permutation: invalid cut"
+    if(.not.allocated(basis%H))error stop "build_block_permutation: missing sector"
+    if(size(basis%H)/=1)error stop "build_block_permutation: unexpected map count"
+    if(.not.allocated(basis%H(1)%map))error stop "build_block_permutation: missing Fock map"
+    if(size(basis%H(1)%map)/=basis%DimEl)error stop "build_block_permutation: sector dimension"
+    !
+    allocate(perm(basis%DimEl),seen(basis%DimEl))
+    seen = .false.
+    f = 0
+    do k=1,size(blocks)
+       associate(b=>blocks(k))
+         if(b%Offset/=f.or.min(b%DimLeft,b%DimRight)<1)&
+              error stop "build_block_permutation: invalid block"
+         if(.not.allocated(b%Left).or..not.allocated(b%Right))error stop "build_block_permutation: missing maps"
+         if(size(b%Left)/=1.or.size(b%Right)/=1)error stop "build_block_permutation: map count"
+         if(.not.allocated(b%Left(1)%map).or..not.allocated(b%Right(1)%map))&
+              error stop "build_block_permutation: uninitialized maps"
+         if(size(b%Left(1)%map)/=b%DimLeft.or.size(b%Right(1)%map)/=b%DimRight)&
+              error stop "build_block_permutation: map sizes"
+         do ir=1,b%DimRight
+            r = b%Right(1)%map(ir)
+            rup = ibits(r,0,nright)
+            do il=1,b%DimLeft
+               l = b%Left(1)%map(il)
+               ld = ibits(l,nleft,nleft)
+               up = ibits(l,0,nleft)+shiftl(rup,nleft)
+               dw = ld+shiftl(ibits(r,nright,nright),nleft)
+               i = binary_search(basis%H(1)%map,up+shiftl(dw,Ns))
+               if(i==0)error stop "build_block_permutation: missing ket"
+               if(seen(i))error stop "build_block_permutation: duplicate ket"
+               seen(i) = .true.
+               ! Each right up fermion crosses every left down fermion.
+               f = f+1
+               perm(f) = (-1)**(popcnt(rup)*popcnt(ld))*i
+            enddo
+         enddo
+       end associate
+    enddo
+    if(f/=size(perm))error stop "build_block_permutation: incomplete sector"
+  end subroutine build_block_permutation
+
+  subroutine check_permutation(perm,n,m)
+    integer,intent(in) :: perm(:),n,m
+    !
+    if(size(perm)/=n.or.m/=n)error stop "check_permutation: vector size"
+    if(any(perm==0.or.perm>n.or.perm< -n))error stop "check_permutation: index"
+  end subroutine check_permutation
+
+  subroutine pack_d(perm,v,w)
+    integer,intent(in)      :: perm(:)
+    real(8),intent(in)     :: v(:)
+    real(8),intent(out)    :: w(:)
+    integer                 :: f
+    !
+    call check_permutation(perm,size(v),size(w))
+    do f=1,size(perm)
+       w(f) = sign(1,perm(f))*v(abs(perm(f)))
+    enddo
+  end subroutine pack_d
+
+  subroutine unpack_d(perm,v,w)
+    integer,intent(in)      :: perm(:)
+    real(8),intent(in)     :: v(:)
+    real(8),intent(out)    :: w(:)
+    integer                 :: f
+    !
+    call check_permutation(perm,size(v),size(w))
+    do f=1,size(perm)
+       w(abs(perm(f))) = sign(1,perm(f))*v(f)
+    enddo
+  end subroutine unpack_d
+
+  subroutine pack_c(perm,v,w)
+    integer,intent(in)      :: perm(:)
+    complex(8),intent(in)  :: v(:)
+    complex(8),intent(out) :: w(:)
+    integer                 :: f
+    !
+    call check_permutation(perm,size(v),size(w))
+    do f=1,size(perm)
+       w(f) = sign(1,perm(f))*v(abs(perm(f)))
+    enddo
+  end subroutine pack_c
+
+  subroutine unpack_c(perm,v,w)
+    integer,intent(in)      :: perm(:)
+    complex(8),intent(in)  :: v(:)
+    complex(8),intent(out) :: w(:)
+    integer                 :: f
+    !
+    call check_permutation(perm,size(v),size(w))
+    do f=1,size(perm)
+       w(abs(perm(f))) = sign(1,perm(f))*v(f)
+    enddo
+  end subroutine unpack_c
+
   !
   subroutine build_blocks(isector,Nleft,Nright,blocks)
     integer,intent(in)                             :: isector,Nleft,Nright
