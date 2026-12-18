@@ -110,7 +110,6 @@ contains
   ! Nlevels = 2*Ns = Total # of levels (counting spin degeneracy 2) 
   !+------------------------------------------------------------------+
   subroutine ed_setup_dimensions()
-    integer :: maxtwoJz,inJz,dimJz
     integer :: isector,in,shift
 #ifdef _DEBUG
     write(Logfile,"(A)")"DEBUG ed_setup_dimensions: Setting up system dimensions"
@@ -145,29 +144,7 @@ contains
        Nsectors = Nlevels+1     !sz=-Ns:Ns=2*Ns+1=Nlevels+1
     case("nonsu2")
        Nhel     = 2
-       if(Jz_basis)then
-          isector=0
-          do in=0,Nlevels
-             !algorithm to find the maximum Jz given the density
-             if(in==0.or.in==2*Ns)then
-                maxtwoJz=0
-             else
-                shift=0
-                if(in<=Nbath+1)shift=Nbath-in+1
-                if(in>=2*Ns-Nbath)shift=Nbath-2*Ns+in+1
-                maxtwoJz = 5 + 5*Nbath - abs(in-Ns) - 2*shift
-             endif
-             !number of available Jz given the maximum value
-             dimJz = maxtwoJz + 1
-             !count of all the new Jz sectors
-             do inJz=1,dimJz
-                isector=isector+1
-             enddo
-          enddo
-          Nsectors=isector
-       else
-          Nsectors = Nlevels+1     !n=0:2*Ns=2*Ns+1=Nlevels+1
-       endif
+       Nsectors = Nlevels+1     !n=0:2*Ns=2*Ns+1=Nlevels+1
     end select
 
   end subroutine ed_setup_dimensions
@@ -240,13 +217,8 @@ contains
     allocate(spH0dws(Ns_Ud))
     !
     !Allocate indexing arrays
-    if(Jz_basis)then
-       allocate(getCsector(Norb,Nspin,Nsectors));  getCsector=-1
-       allocate(getCDGsector(Norb,Nspin,Nsectors));getCDGsector=-1
-    else
-       allocate(getCsector(Ns_Ud,2,Nsectors))  ;getCsector  =0
-       allocate(getCDGsector(Ns_Ud,2,Nsectors));getCDGsector=0
-    endif
+    allocate(getCsector(Ns_Ud,2,Nsectors))  ;getCsector  =0
+    allocate(getCDGsector(Ns_Ud,2,Nsectors));getCDGsector=0
     !
     select case(ed_mode)
     case default
@@ -254,19 +226,13 @@ contains
     case ("superc")
        allocate(getSector(-Ns:Ns,1))
     case ("nonsu2")
-       if(Jz_basis)then
-          allocate(getSector(0:Nlevels,-Nlevels:Nlevels));getSector=0
-       else
-          allocate(getSector(0:Nlevels,1));getSector=0
-       endif
+       allocate(getSector(0:Nlevels,1));getSector=0
     end select
     getSector=0
     !
     allocate(getDim(Nsectors));getDim=0
     allocate(getSz(Nsectors));getSz=0
     allocate(getN(Nsectors));getN=0
-    allocate(gettwoJz(Nsectors));gettwoJz=0
-    allocate(getmaxtwoJz(0:Nlevels));getmaxtwoJz=0
     !
     allocate(getBathStride(Norb,Nbath));getBathStride=0
     allocate(twin_mask(Nsectors))
@@ -456,8 +422,6 @@ contains
     if(allocated(getDim))deallocate(getDim)
     if(allocated(getSz))deallocate(getSz)
     if(allocated(getN))deallocate(getN)
-    if(allocated(gettwoJz))deallocate(gettwoJz)
-    if(allocated(getmaxtwoJz))deallocate(getmaxtwoJz)
     if(allocated(getBathStride))deallocate(getBathStride)
     if(allocated(twin_mask))deallocate(twin_mask)
     if(allocated(sectors_mask))deallocate(sectors_mask)
@@ -807,56 +771,19 @@ contains
     real(8)                                           :: adouble
     integer                                           :: list_len
     integer,dimension(:),allocatable                  :: list_sector
-    integer                                           :: maxtwoJz,twoJz
-    integer                                           :: dimJz,inJz,shift,neigen_max
-    integer                                           :: twoJz_add,twoJz_del,twoJz_trgt
+    integer                                           :: neigen_max
 #ifdef _DEBUG
     write(Logfile,"(A)")"DEBUG setup_global_nonsu2"
 #endif
     isector=0
-    if(Jz_basis)then
-       !pointers definition
-       do in=0,Nlevels
-          !
-          !algorithm to find the maximum Jz given the density
-          if(in==0.or.in==2*Ns)then
-             maxtwoJz=0
-          else
-             shift=0
-             if(in<=Nbath+1)shift=Nbath-in+1
-             if(in>=2*Ns-Nbath)shift=Nbath-2*Ns+in+1
-             maxtwoJz = 5 + 5*Nbath - abs(in-Ns) - 2*shift
-          endif
-          !
-          !number of available Jz given the maximum value
-          dimJz = maxtwoJz + 1
-          !
-          do inJz=1,dimJz
-             if(in==0.or.in==2*Ns)then
-                twoJz=0
-             else
-                twoJz = - maxtwoJz + 2*(inJz-1)
-             endif
-             isector=isector+1
-             getN(isector)=in
-             gettwoJz(isector)=twoJz
-             getmaxtwoJz(in)=maxtwoJz
-             getSector(in,twoJz)=isector
-             dim = get_nonsu2_sector_dimension_Jz(in,twoJz)
-             getDim(isector)=dim*DimPh
-             neigen_sector(isector) = min(dim,lanc_nstates_sector)
-          enddo
-       enddo
-    else
-       do in=0,Nlevels
-          isector=isector+1
-          getSector(in,1)=isector
-          getN(isector)=in
-          dim = get_nonsu2_sector_dimension(in)
-          getDim(isector)=dim*DimPh
-          neigen_sector(isector) = min(dim,lanc_nstates_sector)
-       enddo
-    endif
+    do in=0,Nlevels
+       isector=isector+1
+       getSector(in,1)=isector
+       getN(isector)=in
+       dim = get_nonsu2_sector_dimension(in)
+       getDim(isector)=dim*DimPh
+       neigen_sector(isector) = min(dim,lanc_nstates_sector)
+    enddo
     !
     !
     do isector=1,Nsectors
@@ -941,45 +868,6 @@ contains
        getCDGsector(1,1,isector)=jsector
        getCDGsector(1,2,isector)=jsector
     enddo
-    if(Jz_basis)then
-       !
-       getCsector=-1
-       !c_{Lz,Sz}
-       do isector=1,Nsectors
-          in=getn(isector);if(in==0)cycle
-          jn=in-1
-          !
-          twoJz=gettwoJz(isector)
-          do iorb=1,Norb
-             do ispin=1,Nspin
-                twoJz_del  = 2 * Lzdiag(iorb) + Szdiag(ispin)
-                twoJz_trgt = twoJz - twoJz_del
-                if(abs(twoJz_trgt) > getmaxtwoJz(jn)) cycle
-                jsector=getSector(jn,twoJz_trgt)
-                getCsector(iorb,ispin,isector)=jsector
-             enddo
-          enddo
-       enddo
-       !
-       getCDGsector=-1
-       !cdg_{Lz,Sz}
-       do isector=1,Nsectors
-          in=getn(isector);if(in==Nlevels)cycle
-          jn=in+1
-          !
-          twoJz=gettwoJz(isector)
-          do iorb=1,Norb
-             do ispin=1,Nspin
-                twoJz_add  = 2 * Lzdiag(iorb) + Szdiag(ispin)
-                twoJz_trgt = twoJz + twoJz_add
-                if(abs(twoJz_trgt) > getmaxtwoJz(jn)) cycle
-                jsector=getSector(jn,twoJz_trgt)
-                getCDGsector(iorb,ispin,isector)=jsector
-             enddo
-          enddo
-       enddo
-       !
-    endif
   end subroutine setup_global_nonsu2
 
 
@@ -1033,35 +921,7 @@ contains
   end function get_nonsu2_sector_dimension
 
 
-  function get_nonsu2_sector_dimension_Jz(n,twoJz) result(dim)
-    integer :: n
-    integer :: twoJz
-    integer :: dim
-    integer :: ivec(Ns),jvec(Ns)
-    integer :: iup,idw,ibath,iorb
-    integer :: nt,twoLz,twoSz
-    !
-    dim=0
-    do idw=0,2**Ns-1
-       jvec = bdecomp(idw,Ns)
-       do iup=0,2**Ns-1
-          ivec = bdecomp(iup,Ns)
-          nt   = sum(ivec) + sum(jvec)
-          twoLz=0;twoSz=0
-          do ibath=0,Nbath
-             do iorb=1,Norb
-                twoLz = twoLz + 2 * Lzdiag(iorb) * ivec(iorb+Norb*ibath)  &
-                     + 2 * Lzdiag(iorb) * jvec(iorb+Norb*ibath)
-             enddo
-          enddo
-          twoSz = (sum(ivec) - sum(jvec))
-          !
-          if(nt == n .and. twoJz==(twoSz+twoLz) )then
-             dim=dim+1
-          endif
-       enddo
-    enddo
-  end function get_nonsu2_sector_dimension_Jz
+
 
 
 

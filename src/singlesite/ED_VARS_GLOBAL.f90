@@ -97,7 +97,7 @@ MODULE ED_VARS_GLOBAL
      integer                                   :: Nup
      integer                                   :: Ndw
      integer                                   :: Sz
-     integer                                   :: Ntot,twoJz
+     integer                                   :: Ntot
      integer                                   :: Nlanc
      logical                                   :: status=.false.
   end type sector
@@ -160,10 +160,6 @@ MODULE ED_VARS_GLOBAL
   integer,allocatable,dimension(:)                   :: getSz
   integer,allocatable,dimension(:)                   :: getN
   !
-  integer,allocatable,dimension(:,:,:)               :: getCsector_Jz
-  integer,allocatable,dimension(:,:,:)               :: getCDGsector_Jz
-  integer,allocatable,dimension(:)                   :: gettwoJz
-  integer,allocatable,dimension(:)                   :: getmaxtwoJz
 
 
   !Effective Bath used in the ED code (this is opaque to user)
@@ -280,8 +276,6 @@ MODULE ED_VARS_GLOBAL
   complex(8),allocatable,dimension(:,:,:,:)          :: single_particle_density_matrix ![Nspin,Nspin,Norb,Norb]
   complex(8),allocatable,dimension(:,:,:,:)          :: full_denmat                    ![Nspin,Nspin,Ns,Ns]
   complex(8),allocatable,dimension(:,:)              :: impurity_density_matrix        ![2**2Norb,2**2Norb]
-  integer,dimension(3)                               :: Lzdiag = [-1,+1,0]
-  integer,dimension(2)                               :: Szdiag = [1,-1]
   real(8),dimension(:,:),allocatable                 :: spin_field ![Norb,3=x,y,z]
 
 

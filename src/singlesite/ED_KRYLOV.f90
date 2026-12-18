@@ -450,31 +450,27 @@ contains
        select case(to_lower(trim(op)))
        case("cdg")
           jsector = getCDGsector(1,ispin,isector)
-          if(Jz_basis)jsector = getCDGsector_Jz(iorb,ispin,isector)
-          if(getN(isector)/=Nlevels.and.jsector>=0)then
+          if(getN(isector)/=Nlevels.and.jsector>0)then
              vvinit = apply_op_CDG(v_state,iorb,ispin,isector,jsector)
              call KSC_AddFromState(op,iorb,ispin,istate,jsector,vvinit,Kt,Sk,Pnk,spectral_weight)
              if(allocated(vvinit))deallocate(vvinit)
           endif
        case("c")
           jsector = getCsector(1,ispin,isector)
-          if(Jz_basis)jsector = getCsector_Jz(iorb,ispin,isector)
-          if(getN(isector)/=0.and.jsector>=0)then
+          if(getN(isector)/=0.and.jsector>0)then
              vvinit = apply_op_C(v_state,iorb,ispin,isector,jsector)
              call KSC_AddFromState(op,iorb,ispin,istate,jsector,vvinit,Kt,Sk,Pnk,spectral_weight)
              if(allocated(vvinit))deallocate(vvinit)
           endif
        case("g1")
           jsector = getCDGsector(1,ispin,isector)
-          if(Jz_basis)jsector = getCDGsector_Jz(iorb,ispin,isector)
-          if(getN(isector)/=Nlevels.and.jsector>=0)then
+          if(getN(isector)/=Nlevels.and.jsector>0)then
              vvinit = apply_op_CDG(v_state,iorb,ispin,isector,jsector)
              call KSC_AddFromState(op,iorb,ispin,istate,jsector,vvinit,Kt,Sk,Pnk,spectral_weight)
              if(allocated(vvinit))deallocate(vvinit)
           endif
           jsector = getCsector(1,ispin,isector)
-          if(Jz_basis)jsector = getCsector_Jz(iorb,ispin,isector)
-          if(getN(isector)/=0.and.jsector>=0)then
+          if(getN(isector)/=0.and.jsector>0)then
              vvinit = apply_op_C(v_state,iorb,ispin,isector,jsector)
              call KSC_AddFromState(op,iorb,ispin,istate,jsector,vvinit,Kt,Sk,Pnk,spectral_weight)
              if(allocated(vvinit))deallocate(vvinit)

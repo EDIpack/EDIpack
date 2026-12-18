@@ -73,8 +73,8 @@ contains
     integer                :: nup,ndw,isector,dim
     integer                :: isect,izero,sz,nt
     integer                :: i,j,iter,unit,vecDim
-    integer                :: Nitermax,Neigen,Nblock
-    real(8)                :: oldzero,enemin,Ei,Jz
+    integer                :: Nitermax,Neigen,Nblock,required,layout(2),solver_comm
+    real(8)                :: oldzero,enemin,Ei
     real(8),allocatable    :: eig_values(:)
     complex(8),allocatable :: eig_basis(:,:),eig_basis_tmp(:,:)
     logical                :: lanc_solve,Tflag,lanc_verbose
@@ -97,7 +97,6 @@ contains
     sector: do isector=1,Nsectors
        if(.not.sectors_mask(isector))cycle sector
        if(.not.twin_mask(isector))cycle sector
-       if(Jz_basis.and.Jz_max.and.abs(gettwoJz(isector))>int(2*Jz_max_value))cycle
        iter  = iter+1
        Tflag = twin_mask(isector).AND.ed_twin
        Tflag = Tflag.AND.(getn(isector)/=Ns)
@@ -115,40 +114,29 @@ contains
           Nblock   = 1
        end select
        !
-       lanc_solve  = .true.
+       ! LAPACK and conventional Fock chunks have no block layout.
+       layout = 0
+       required = 1
+       ! Keep the requested complex PARPACK Krylov space on each
+       ! active rank. Phonons use one full Fock vector.
+       if(MpiStatus.and.lanc_method/="lanczos")&
+            required = max(Nblock,Neigen+2)
+       lanc_solve = dim>=required
        if(Neigen==dim)lanc_solve=.false.
        if(dim<=max(lanc_dim_threshold,MPISIZE))lanc_solve=.false.
        !
        if(MPIMASTER)then
           if(ed_verbose>2)then
              if(lanc_solve)then
-                if(Jz_basis)then
-                   nt   = getn(isector)
-                   Jz   = gettwoJz(isector)/2.
-                   write(LOGfile,"(1X,I6,A,I6,A4,I4,A6,F5.1,A6,I20,A12,3I6)")&
-                        iter,"-Solving sector:",isector," n:",nt," Jz:",Jz," dim=",&
-                        getdim(isector),", Lanc Info:",Neigen,Nitermax,Nblock
-
-                else
-                   nt   = getn(isector)
-                   write(LOGfile,"(1X,I6,A,I6,A4,I4,A6,I20,A12,3I6)")&
-                        iter,"-Solving sector:",isector," n:",nt," dim=",&
-                        getdim(isector),", Lanc Info:",Neigen,Nitermax,Nblock
-                endif
+                nt   = getn(isector)
+                write(LOGfile,"(1X,I6,A,I6,A4,I4,A6,I20,A12,3I6)")&
+                     iter,"-Solving sector:",isector," n:",nt," dim=",&
+                     getdim(isector),", Lanc Info:",Neigen,Nitermax,Nblock
              else
-                if(Jz_basis)then
-                   nt   = getn(isector)
-                   Jz   = gettwoJz(isector)/2.
-                   write(LOGfile,"(1X,I6,A,I6,A4,I4,A6,F5.1,A6,I20)")&
-                        iter,"-Solving sector:",isector," n:",nt," Jz:",Jz," dim=",&
-                        getdim(isector)
-
-                else
-                   nt   = getn(isector)
-                   write(LOGfile,"(1X,I6,A,I6,A4,I4,A6,I20)")&
-                        iter,"-Solving sector:",isector," n:",nt," dim=",&
-                        getdim(isector)
-                endif
+                nt   = getn(isector)
+                write(LOGfile,"(1X,I6,A,I6,A4,I4,A6,I20)")&
+                     iter,"-Solving sector:",isector," n:",nt," dim=",&
+                     getdim(isector)
              endif
           elseif(ed_verbose<=2)then
              call eta(iter,count(twin_mask),LOGfile)
@@ -163,12 +151,16 @@ contains
           allocate(eig_values(Neigen))
           eig_values=0d0
           !
-          call build_Hv_sector_nonsu2(isector)
+          call build_Hv_sector_nonsu2(isector,min_local=required,layout=layout)
           !
           vecDim = vecDim_Hv_sector_nonsu2(isector)
           allocate(eig_basis(vecDim,Neigen))
           eig_basis=zero
           !
+#ifdef _MPI
+          solver_comm = nonsu2_comm
+          if(.not.MpiStatus.or.solver_comm/=MPI_COMM_NULL)then
+#endif
           select case (lanc_method)
           case default       !use P-ARPACK
 #ifdef _DEBUG
@@ -176,7 +168,7 @@ contains
 #endif
 #ifdef _MPI
              if(MpiStatus)then
-                call sp_eigh(MpiComm,spHtimesV_cc,eig_values,eig_basis,&
+                call sp_eigh(solver_comm,spHtimesV_cc,eig_values,eig_basis,&
                      Nblock,&
                      Nitermax,&
                      tol=lanc_tolerance,&
@@ -203,7 +195,7 @@ contains
 #endif
 #ifdef _MPI
              if(MpiStatus)then
-                call sp_lanc_eigh(MpiComm,spHtimesV_cc,eig_values(1),eig_basis(:,1),Nitermax,&
+                call sp_lanc_eigh(solver_comm,spHtimesV_cc,eig_values(1),eig_basis(:,1),Nitermax,&
                      iverbose=(ed_verbose>3),threshold=lanc_tolerance)
              else
                 call sp_lanc_eigh(spHtimesV_cc,eig_values(1),eig_basis(:,1),Nitermax,&
@@ -214,6 +206,9 @@ contains
                   iverbose=(ed_verbose>3),threshold=lanc_tolerance)
 #endif
           end select
+#ifdef _MPI
+          endif
+#endif
           !
           if(MpiMaster.AND.ed_verbose>3)write(LOGfile,*)""
           call delete_Hv_sector_nonsu2()
@@ -261,7 +256,7 @@ contains
        !
        if(finiteT)then
           do i=1,Neigen
-             call es_add_state(state_list,eig_values(i),eig_basis(:,i),isector,twin=Tflag,size=lanc_nstates_total)
+             call es_add_state(state_list,eig_values(i),eig_basis(:,i),isector,twin=Tflag,size=lanc_nstates_total,layout=layout)
           enddo
        else
           do i=1,Neigen
@@ -269,10 +264,10 @@ contains
              if (enemin < oldzero-10d0*gs_threshold)then
                 oldzero=enemin
                 call es_free_espace(state_list)
-                call es_add_state(state_list,enemin,eig_basis(:,i),isector,twin=Tflag)
+                call es_add_state(state_list,enemin,eig_basis(:,i),isector,twin=Tflag,layout=layout)
              elseif(abs(enemin-oldzero) <= gs_threshold)then
                 oldzero=min(oldzero,enemin)
-                call es_add_state(state_list,enemin,eig_basis(:,i),isector,twin=Tflag)
+                call es_add_state(state_list,enemin,eig_basis(:,i),isector,twin=Tflag,layout=layout)
              endif
           enddo
        endif
@@ -307,7 +302,7 @@ contains
   !###################################################################################################
   subroutine ed_pre_diag
     integer                          :: Nup,Ndw,Mup,Mdw
-    integer                          :: Sz,N,Rz,M,twoJz,twoIz
+    integer                          :: Sz,N,Rz,M
     integer                          :: i,iud,iorb
     integer                          :: isector,jsector
     integer                          :: unit,unit2,status,istate,ishift,isign
@@ -330,42 +325,18 @@ contains
           open(free_unit(unit),file=reg(SectorFile)//reg(ed_file_suffix)//".restart",status="old")
           open(free_unit(unit2),file="list_of_sectors"//reg(ed_file_suffix)//".ed")
           do istate=1,list_len
-             if(Jz_basis)then
-                read(unit,*,iostat=status)n,twoJz
-                isector = getSector(n,twoJz)
-                sectors_mask(isector)=.true.
-                write(unit2,*)isector,sectors_mask(isector),n,twoJz
-                do ishift=1,ed_sectors_shift
-                   M = n
-                   do isign=-1,1,2
-                      twoIz = twoJz + isign*ishift
-                      jsector = getSector(M,twoIz)
-                      sectors_mask(jsector)=.true.
-                      write(unit2,*)jsector,sectors_mask(jsector),M,twoIz
-                   enddo
-                   !
-                   twoIz = twoJz
-                   do isign=-1,1,2
-                      M = M + isign*ishift
-                      jsector = getSector(M,twoIz)
-                      sectors_mask(jsector)=.true.
-                      write(unit2,*)jsector,sectors_mask(jsector),M,twoIz
-                   enddo
+             read(unit,*,iostat=status)n
+             isector = getSector(n,1)
+             sectors_mask(isector)=.true.
+             write(unit2,*)isector,sectors_mask(isector),n
+             do ishift=1,ed_sectors_shift
+                do isign=-1,1,2
+                   M = n + isign*ishift
+                   jsector = getSector(M,1)
+                   sectors_mask(jsector)=.true.
+                   write(unit2,*)jsector,sectors_mask(jsector),M
                 enddo
-             else
-                read(unit,*,iostat=status)n
-                isector = getSector(n,1)
-                sectors_mask(isector)=.true.
-                write(unit2,*)isector,sectors_mask(isector),n
-                do ishift=1,ed_sectors_shift
-                   do isign=-1,1,2
-                      M = n + isign*ishift
-                      jsector = getSector(M,1)
-                      sectors_mask(jsector)=.true.
-                      write(unit2,*)jsector,sectors_mask(jsector),M
-                   enddo
-                enddo
-             endif
+             enddo
              !
           enddo
           close(unit)
@@ -392,7 +363,7 @@ contains
   !lanczos diagonalization. 
   !+------------------------------------------------------------------+
   subroutine ed_post_diag()
-    integer             :: nup,ndw,sz,n,isector,dim,jz
+    integer             :: nup,ndw,sz,n,isector,dim
     integer             :: istate
     integer             :: i,unit
     integer             :: Nsize,NtoBremoved,nstates_below_cutoff
@@ -431,14 +402,8 @@ contains
        do istate=1,numgs
           isector = es_return_sector(state_list,istate)
           Egs     = es_return_energy(state_list,istate)
-          if(Jz_basis)then
-             n  = getn(isector)
-             Jz = gettwoJz(isector)
-             write(LOGfile,"(A,F20.12,I4,I4)")'Egs =',Egs,n,Jz
-          else
-             n  = getn(isector)
-             write(LOGfile,"(A,F20.12,2I4)")'Egs =',Egs,n
-          endif
+          n  = getn(isector)
+          write(LOGfile,"(A,F20.12,2I4)")'Egs =',Egs,n
        enddo
        write(LOGfile,"(A,F20.12)")'Z   =',zeta_function
     endif
@@ -450,14 +415,8 @@ contains
        open(free_unit(unit),file=reg(SectorFile)//reg(ed_file_suffix)//".restart")       
        do istate=1,state_list%size
           isector = es_return_sector(state_list,istate)
-          if(Jz_basis)then
-             n  = getn(isector)
-             Jz = gettwoJz(isector)
-             write(unit,*)n,jz
-          else
-             n  = getn(isector)
-             write(unit,*)n
-          endif
+          n  = getn(isector)
+          write(unit,*)n
        enddo
        close(unit)
     else
@@ -525,13 +484,8 @@ contains
           Ei      = es_return_energy(state_list,state_list%size)
           do while ( exp(-beta*(Ei-Egs)) <= cutoff )
              if(ed_verbose>=1)then
-                if(Jz_basis)then
-                   write(LOGfile,"(A,I4,2x,I4,1x,I4,2x,I5)")&
-                        "Trimming state:",isector,getn(isector),gettwoJz(isector),state_list%size
-                else
-                   write(LOGfile,"(A,I4,2x,I4,2x,I5)")&
-                        "Trimming state:",isector,getn(isector),state_list%size
-                endif
+                write(LOGfile,"(A,I4,2x,I4,2x,I5)")&
+                     "Trimming state:",isector,getn(isector),state_list%size
              endif
              call es_pop_state(state_list)
              isector = es_return_sector(state_list,state_list%size)
@@ -554,25 +508,15 @@ contains
     integer :: nup,ndw,sz,n,isector
     integer :: istate
     integer :: unit
-    real(8) :: Estate,Jz
+    real(8) :: Estate
     if(MPIMASTER)then
-       if(Jz_basis)then
-          write(unit,"(A3,A18,2x,A19,1x,A3,3x,A4,3x,A3,A10)")"# i","E_i","exp(-(E-E0)/T)","n","Jz","Sect","Dim"
-       else
-          write(unit,"(A3,A18,2x,A19,1x,A3,3x,A3,A10)")"# i","E_i","exp(-(E-E0)/T)","n","Sect","Dim"
-       endif
+       write(unit,"(A3,A18,2x,A19,1x,A3,3x,A3,A10)")"# i","E_i","exp(-(E-E0)/T)","n","Sect","Dim"
        do istate=1,state_list%size
           Estate  = es_return_energy(state_list,istate)
           isector = es_return_sector(state_list,istate)
           n    = getn(isector)
-          if(Jz_basis)then
-             Jz   = gettwoJz(isector)/2.
-             write(unit,"(i6,f18.12,2x,ES19.12,1x,i3,3x,F4.1,3x,i3,i10)")&
-                  istate,Estate,exp(-beta*(Estate-state_list%emin)),n,Jz,isector,getdim(isector)
-          else
-             write(unit,"(i6,f18.12,2x,ES19.12,1x,i3,3x,i3,i10)")&
-                  istate,Estate,exp(-beta*(Estate-state_list%emin)),n,isector,getdim(isector)
-          endif
+          write(unit,"(i6,f18.12,2x,ES19.12,1x,i3,3x,i3,i10)")&
+               istate,Estate,exp(-beta*(Estate-state_list%emin)),n,isector,getdim(isector)
        enddo
     endif
   end subroutine print_state_list
@@ -581,17 +525,12 @@ contains
     integer :: nup,ndw,sz,n,isector
     integer :: istate
     integer :: unit
-    real(8) :: Estate,Jz
+    real(8) :: Estate
     if(MPIMASTER)then
        do istate=1,state_list%size
           isector = es_return_sector(state_list,istate)
           n    = getn(isector)
-          if(Jz_basis)then
-             Jz   = gettwoJz(isector)/2.
-             write(unit,"(i8,i12,2i8)")istate,isector,n,Jz
-          else
-             write(unit,"(i8,i12,i8)")istate,isector,n
-          endif
+          write(unit,"(i8,i12,i8)")istate,isector,n
        enddo
     endif
   end subroutine save_state_list

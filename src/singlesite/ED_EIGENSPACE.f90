@@ -52,7 +52,9 @@ module ED_EIGENSPACE
   end interface es_insert_state
 
   ! Optional complex layout(2) stores [Nleft,active ranks] for MPI
-  ! SUPERC block vectors. Omit for standard Fock chunks.
+  ! SUPERC and fixed-N NONSU2 vectors. Inactive ranks store empty
+  ! chunks. Recovery on the master uses the saved cut and rank count
+  ! after sector teardown. Omit or pass zeros for Fock chunks.
   interface es_add_state
      !
      !Insert a :f:var:`sparse_estate` into the :f:var:`sparse_espace` using :f:var:`e`, :f:var:`vec`, :f:var:`sector` and optionally a :f:var:`itwin` label optionally  filling the list  respecting the energy threshold limit. 

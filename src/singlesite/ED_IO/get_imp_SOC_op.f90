@@ -84,13 +84,8 @@ subroutine SOC_jz_symmetrize(funct,mask)
   enddo
   !
   !function diagonalization
-  if(Jz_basis)then
-     U=matmul(transpose(conjg(orbital_Lz_rotation_NorbNspin())),atomic_SOC_rotation())
-     Udag=transpose(conjg(U))
-  else
-     U=atomic_SOC_rotation()
-     Udag=transpose(conjg(U))
-  endif
+  U=atomic_SOC_rotation()
+  Udag=transpose(conjg(U))
   !
   do ifreq=1,Lfreq
      funct_out(:,:,ifreq)=matmul(Udag,matmul(funct_in(:,:,ifreq),U))
@@ -107,11 +102,7 @@ subroutine SOC_jz_symmetrize(funct,mask)
   b_funct = b_funct/4.d0
   !
   boolmask = .false.
-  if(Jz_basis)then
-     boolmask = (.not.mask(1,2,3,2,1)).and.(.not.mask(1,2,3,2,2))
-  else
-     boolmask = (.not.mask(1,2,3,1,1)).and.(.not.mask(1,2,3,1,2))
-  endif
+  boolmask = (.not.mask(1,2,3,1,1)).and.(.not.mask(1,2,3,1,2))
   if(boolmask)then
      a_funct = ( a_funct + b_funct ) / 2.d0
      b_funct = a_funct
@@ -314,16 +305,10 @@ subroutine ed_get_quantum_SOC_operators_single()
   if(allocated(rho_so)) deallocate(rho_so) ;allocate(rho_so(Nspin*Norb,Nspin*Norb));rho_so=zero
   if(allocated(rho_nn)) deallocate(rho_nn) ;allocate(rho_nn(Nspin,Nspin,Norb,Norb));rho_nn=zero
   !
-  if(bath_type=="replica".and.(.not.Jz_basis))then
+  if(bath_type=="replica")then
      !
      !impurity dm in {t2g,Sz}. Rotation U: 1
      U=eye(Nspin*Norb)
-     Udag=transpose(conjg(U))
-     !
-  elseif(bath_type=="replica".and.Jz_basis)then
-     !
-     !impurity dm in {Lz,Sz}. Rotation U: {Lz,Sz}-->{t2g,Sz}
-     U=transpose(conjg(orbital_Lz_rotation_NorbNspin()))
      Udag=transpose(conjg(U))
      !
   elseif(bath_type=="normal")then
@@ -443,16 +428,10 @@ end subroutine ed_get_quantum_SOC_operators_single
 !   if(allocated(rho_so))     deallocate(rho_so)     ;allocate(rho_so(Nlat,Nspin*Norb,Nspin*Norb));rho_so=zero
 !   if(allocated(rho_nn))     deallocate(rho_nn)     ;allocate(rho_nn(Nlat,Nspin,Nspin,Norb,Norb));rho_nn=zero
 !   !
-!   if(bath_type=="replica".and.(.not.Jz_basis))then
+!   if(bath_type=="replica")then
 !      !
 !      !impurity dm in {t2g,Sz}. Rotation U: 1
 !      U=eye(Nspin*Norb)
-!      Udag=transpose(conjg(U))
-!      !
-!   elseif(bath_type=="replica".and.Jz_basis)then
-!      !
-!      !impurity dm in {Lz,Sz}. Rotation U: {Lz,Sz}-->{t2g,Sz}
-!      U=transpose(conjg(orbital_Lz_rotation_NorbNspin()))
 !      Udag=transpose(conjg(U))
 !      !
 !   elseif(bath_type=="normal")then

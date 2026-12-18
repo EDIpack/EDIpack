@@ -618,7 +618,7 @@ contains
   !+-------------------------------------------------------------------+
   subroutine ed_get_quantum_soc_operators()
     !This subroutine gets and prints the values of the components :math:`\overrightarrow{L}`, :math:`\overrightarrow{S}`, :math:`\overrightarrow{J}`
-    !in the chosen basis depending on :f:var:`jz_basis`, and prints them on the files :code:`"L_imp_"//reg(str(ndx))//".dat"` , 
+    !in the orbital basis and prints them on the files :code:`"L_imp_"//reg(str(ndx))//".dat"`,
     !:code:`"S_imp_"//reg(str(ndx))//".dat"` and :code:`"J_imp_"//reg(str(ndx))//".dat"` , where :code:`ndx` is the inequivalent
     !impurity site for real-space DMFT (if that is the case). The ordering of the results in the output files is described by comments
     !in the files themselves

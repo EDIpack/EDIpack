@@ -256,7 +256,12 @@ MODULE ED_INPUT_VARS
   !If :code:`T` then :f:var:`lanc_nstates_total` must be greater than 1.
   ! :Default ed_finite_temp:`F`
   !
-  character(len=16)    :: ed_mpi_cut="balanced" ! SUPERC MPI electronic cut
+  character(len=16)    :: ed_mpi_cut="balanced" ! MPI electronic cut
+  !Flag to set the MPI entanglement cut mode
+  ! * :code:`balanced` : cut is set at a position separating N_L=imp+bath1 and N_R=bath2 so that N_L ~ N_R
+  ! * :code:`imp_bath` : cut separates impurity and bath
+  ! :Default ed_mode:`balanced`
+  !
   logical              :: ed_sparse_H        !
   !Flag to select  storage of the Fock space Hamiltonian as a sparse matrix
   ! * :code:`T` : :math:`H` is stored. CPU intensive
@@ -476,18 +481,6 @@ MODULE ED_INPUT_VARS
   !
   integer              :: niter             !
   !
-  logical              :: Jz_basis          !
-  !Flag to enable the :math:`J_{z}` basis in SOC calculations 
-  ! :Default Jz_basis:`F`
-  !
-  logical              :: Jz_max            !
-  !Flag to enable a maximum value for :math:`J_{z}` 
-  ! :Default Jz_max:`F`
-  !
-  real(8)              :: Jz_max_value      !
-  !Maximum value for Jz 
-  ! :Default Jz_max_value:`1000d0`
-
   !Some parameters for function dimensions:
   !-----------------------------------------
 
@@ -762,9 +755,6 @@ contains
        print *, "         be aware that CG_POW is not doing what you would expect for a chi^q"
     endif
     !
-    call parse_input_variable(Jz_basis,"JZ_BASIS",INPUTunit,default=.false.,comment="Flag to enable the Jz basis")
-    call parse_input_variable(Jz_max,"JZ_MAX",INPUTunit,default=.false.,comment="Whether to cutoff Jz")
-    call parse_input_variable(Jz_max_value,"JZ_MAX_VALUE",INPUTunit,default=1000.d0,comment="Maximum Jz")
     !
     !
     call parse_input_variable(SectorFile,"SectorFile",INPUTunit,default="sectors",comment="File where to retrieve/store the sectors contributing to the spectrum.")

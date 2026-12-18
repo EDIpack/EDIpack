@@ -11,6 +11,7 @@ MODULE ED_OPERATORS_SUPERC
   USE ED_BLOCKS,        only: block
   USE ED_OPERATORS,     only: init_local_operators,Hleft,Hright,A,B,Nso,Target,&
                               init_operator_pair,get_block_parity,build_operator_adjoints
+  USE ED_OPERATORS,     only: build_left_creation,build_right_bath
   implicit none
   private
 
@@ -316,9 +317,9 @@ contains
           if(k==0)cycle
           call init_operator_pair(blocks,io,q)
           parity = get_block_parity(blocks(q)%Qleft)
-          call build_left_creation_superc(A(io,q),blocks(q)%Left(1)%map,blocks(k)%Left(1)%map,&
+          call build_left_creation(A(io,q),blocks(q)%Left(1)%map,blocks(k)%Left(1)%map,&
                                           iorb+(ispin-1)*Nleft,parity)
-          call build_right_bath_superc(B(io,q),blocks(q)%Right(1)%map,blocks(k)%Right(1)%map,&
+          call build_right_bath(B(io,q),blocks(q)%Right(1)%map,blocks(k)%Right(1)%map,&
                                        (ispin-1)*Nright,StrideRight(iorb,:),diag_hybr(1,iorb,:))
        enddo
     enddo
@@ -326,40 +327,4 @@ contains
     call build_operator_adjoints()
   end subroutine build_hybridization_operators_superc
 
-  subroutine build_left_creation_superc(Op,MapI,MapF,site,parity)
-    type(sparse_matrix_csr),intent(inout) :: Op
-    integer,intent(in)                    :: MapI(:),MapF(:),site,parity
-    integer                               :: i,j,m
-    real(8)                               :: sg
-    !
-    ! Act on source columns. The parity acts before creation.
-    do i=1,size(MapI)
-       if(btest(MapI(i),site-1))cycle
-       call cdg(site,MapI(i),m,sg)
-       j = binary_search(MapF,m)
-       if(j==0)error stop "build_left_creation_superc: missing target state"
-       call sp_insert_element(Op,one*parity*sg,j,i)
-    enddo
-  end subroutine build_left_creation_superc
-
-  subroutine build_right_bath_superc(Op,MapI,MapF,shift,Stride,coeff)
-    type(sparse_matrix_csr),intent(inout) :: Op
-    integer,intent(in)                    :: MapI(:),MapF(:),shift,Stride(:)
-    complex(8),intent(in)                 :: coeff(:)
-    integer                               :: i,j,m,kp,site
-    real(8)                               :: sg
-    !
-    ! Sum the active right levels into one factor per spin-orbital.
-    do kp=1,size(Stride)
-       if(Stride(kp)==0.or.coeff(kp)==zero)cycle
-       site = Stride(kp)+shift
-       do i=1,size(MapI)
-          if(.not.btest(MapI(i),site-1))cycle
-          call c(site,MapI(i),m,sg)
-          j = binary_search(MapF,m)
-          if(j==0)error stop "build_right_bath_superc: missing target state"
-          call sp_insert_element(Op,coeff(kp)*sg,j,i)
-       enddo
-    enddo
-  end subroutine build_right_bath_superc
 END MODULE ED_OPERATORS_SUPERC

@@ -1,5 +1,8 @@
 MODULE ED_OPERATORS
   !:synopsis: Local Hamiltonians and tensor factors for one active sector.
+  USE SF_CONSTANTS, only: zero,one
+  USE ED_AUX_FUNX, only: c,cdg,binary_search
+  USE ED_SPARSE_MATRIX, only: sp_insert_element
   USE ED_BLOCKS, only: block,get_block_index
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_init_matrix,sp_delete_matrix,sp_hconjg_matrix
   implicit none
@@ -31,7 +34,50 @@ MODULE ED_OPERATORS
   ! Release all owned rows and containers, including partial setups.
   public :: delete_operators
   !
+  ! Accumulate replicated factors in initialized Op(size(MapF),
+  ! size(MapI)) for sorted single-map Fock bases, without MPI.
+  ! Left creates at site after applying source parity (+1 or -1).
+  ! Right sums coeff(k)*c(Stride(k)+shift), skipping zero strides.
+  ! Supply matching stride and coefficient vectors. Missing kets stop.
+  public :: build_left_creation,build_right_bath
 contains
+  subroutine build_left_creation(Op,MapI,MapF,site,parity)
+    type(sparse_matrix_csr),intent(inout) :: Op
+    integer,intent(in)                    :: MapI(:),MapF(:),site,parity
+    integer                               :: i,j,m
+    real(8)                               :: sg
+    !
+    ! Act on source columns. The parity acts before creation.
+    do i=1,size(MapI)
+       if(btest(MapI(i),site-1))cycle
+       call cdg(site,MapI(i),m,sg)
+       j = binary_search(MapF,m)
+       if(j==0)error stop "build_left_creation: missing target state"
+       call sp_insert_element(Op,one*parity*sg,j,i)
+    enddo
+  end subroutine build_left_creation
+
+  subroutine build_right_bath(Op,MapI,MapF,shift,Stride,coeff)
+    type(sparse_matrix_csr),intent(inout) :: Op
+    integer,intent(in)                    :: MapI(:),MapF(:),shift,Stride(:)
+    complex(8),intent(in)                 :: coeff(:)
+    integer                               :: i,j,m,kp,site
+    real(8)                               :: sg
+    !
+    if(size(coeff)/=size(Stride))error stop "build_right_bath: invalid coeff size"
+    ! Sum the active right levels into one factor per spin-orbital.
+    do kp=1,size(Stride)
+       if(Stride(kp)==0.or.coeff(kp)==zero)cycle
+       site = Stride(kp)+shift
+       do i=1,size(MapI)
+          if(.not.btest(MapI(i),site-1))cycle
+          call c(site,MapI(i),m,sg)
+          j = binary_search(MapF,m)
+          if(j==0)error stop "build_right_bath: missing target state"
+          call sp_insert_element(Op,coeff(kp)*sg,j,i)
+       enddo
+    enddo
+  end subroutine build_right_bath
   !
   subroutine init_operators(blocks,Norb,ed_mode)
     type(block),dimension(:),intent(in) :: blocks

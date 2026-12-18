@@ -18,6 +18,9 @@ MODULE ED_OBSERVABLES_NONSU2
   implicit none
   private
   !
+  ! Collectively recover each saved state in Fock order on rank zero.
+  ! Return replicated thermal averages and <c^dag_i c_j> in full_denmat
+  ! (Nspin,Nspin,Ns,Ns) and its Norb x Norb impurity restriction.
   public :: observables_nonsu2
   public :: local_energy_nonsu2
 
@@ -88,9 +91,6 @@ contains
     integer,dimension(2,Ns)      :: Nud
     integer,dimension(Ns)        :: IbUp,IbDw
     real(8),dimension(Norb)      :: nup,ndw,Sz,nt
-    real(8),dimension(Norb,Norb) :: theta_upup,theta_dwdw
-    real(8),dimension(Norb,Norb) :: theta_updw,theta_dwup
-    real(8),dimension(Norb,Norb) :: omega_updw,omega_dwup
     !
 #ifdef _DEBUG
     write(Logfile,"(A)")"DEBUG observables_nonsu2"
@@ -102,6 +102,11 @@ contains
     ! magnetization, 
     ! orbital//spin correlations  
     ! superconducting order parameter, etc..
+    if(allocated(single_particle_density_matrix))deallocate(single_particle_density_matrix)
+    if(allocated(full_denmat))deallocate(full_denmat)
+    allocate(single_particle_density_matrix(Nspin,Nspin,Norb,Norb))
+    allocate(full_denmat(Nspin,Nspin,Ns,Ns))
+    full_denmat = zero
     allocate(dens(Norb),dens_up(Norb),dens_dw(Norb))
     allocate(docc(Norb))
     allocate(magZ(Norb),sz2(Norb,Norb),n2(Norb,Norb))
@@ -128,12 +133,6 @@ contains
     exct_tz = 0d0
     exct_tx = 0d0
     exct_ty = 0d0
-    theta_upup = 0d0
-    theta_dwdw = 0d0
-    theta_updw = 0d0
-    theta_dwup = 0d0
-    omega_updw = 0d0
-    omega_dwup = 0d0
     Prob    = 0.d0
     prob_ph = 0.d0
     dens_ph = 0.d0
@@ -229,302 +228,34 @@ contains
                 enddo
                 call prob_distr_ph(v_state,val)
              end if
-          enddo
-       endif
-       if(allocated(v_state))deallocate(v_state)
-       !
-    enddo
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")""
-#endif
-    !
-    !
-    !EVALUATE <SX> AND <SY>
-    do iorb=1,Norb
-       !
-#ifdef _DEBUG
-       if(ed_verbose>2)write(Logfile,"(A)")&
-            "DEBUG observables_nonsu2: eval in-plane magnetization <Sx>, <Sy>, a:"//str(iorb)
-#endif
-       do istate=1,state_list%size
-          isector = es_return_sector(state_list,istate)
-          Ei      = es_return_energy(state_list,istate)
-          v_state    =  es_return_cvec(state_list,istate)
-          !
-#ifdef _DEBUG
-          if(ed_verbose>3)write(Logfile,"(A)")&
-               "DEBUG observables_nonsu2: get contribution from state:"//str(istate)
-#endif
-          !
-          peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
-          peso = peso/zeta_function
-          !
-          !GET <(CDG_UP + CDG_DW)(C_UP + C_DW)> = 
-          !<CDG_UP*C_UP> + <CDG_DW*C_DW> + <CDG_UP*C_DW + CDG_DW*C_UP> = 
-          !<N_UP> + <N_DW> + <Sx> 
-          !since <Sx> = <CDG_UP*C_DW + CDG_DW*C_UP>
-          !
-          !APPLY (c_{iorb,up} + c_{iorb,dw})|gs> =  [1,1].[C_{-1},C_{-1}].[iorb,iorb].[1,2]
-          jsector = getCsector(1,1,isector)
-          if(jsector/=0)then
-             vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,iorb],[1,2],isector,jsector)                
-             magx(iorb) = magx(iorb) + dot_product(vvinit,vvinit)*peso
-             deallocate(vvinit)
-          endif
-          !
-          !GET <(-i*CDG_UP + CDG_DW)(i*C_UP + C_DW)> = 
-          !<CDG_UP*C_UP> + <CDG_DW*C_DW> - i<CDG_UP*C_DW - CDG_DW*C_UP> = 
-          !<N_UP> + <N_DW> + <Sy>
-          !since <Sy> = -i<CDG_UP*C_DW - CDG_DW*C_UP>
-          !
-          !APPLY (C_DW + i*C_UP)|gs> =  [1,xi].[C_{-1},C_{-1}].[iorb,iorb].[2,1]
-          jsector = getCsector(1,1,isector)
-          if(jsector/=0)then
-             vvinit = apply_Cops(v_state,[one,xi],[-1,-1],[iorb,iorb],[2,1],isector,jsector)                
-             if(Mpimaster)magy(iorb) = magy(iorb) + dot_product(vvinit,vvinit)*peso
-             deallocate(vvinit)
-          endif
-          !
-          if(allocated(v_state))deallocate(v_state)
-       enddo
-    enddo
-    !So we have:
-    if(MpiMaster)then
-       !<Sx> = <(CDG_UP + CDG_DW)(C_UP + C_DW)> - <N_UP> - <N_DW>
-       magx = magx - dens_up - dens_dw
-       !<Sy> = <(-i*CDG_UP + CDG_DW)(i*C_UP + C_DW)> - <N_UP> - <N_DW 
-       magy = magy - dens_up - dens_dw
-    endif
-
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")""
-#endif
-
-
-
-    !EVALUATE EXCITON OP <S_ab> AND <T^x,y,z_ab>
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")&
-         "DEBUG observables_nonsu2: eval excitoninc OP <S_av>, <T^{x,y,z}_ab>"
-#endif
-    do istate=1,state_list%size
-       isector = es_return_sector(state_list,istate)
-       Ei      = es_return_energy(state_list,istate)
-       v_state    =  es_return_cvec(state_list,istate)
-       !
-#ifdef _DEBUG
-       if(ed_verbose>3)write(Logfile,"(A)")&
-            "DEBUG observables_nonsu2: get contribution from state:"//str(istate)
-#endif
-       !
-       peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
-       peso = peso/zeta_function
-       !
-       if(Mpimaster)call build_sector(isector,sectorI)
-       !
-       !<S_ab>  :=   <C^+_{a,up}C_{b,up} + C^+_{a,dw}C_{b,dw}>
-       !<T^z_ab>:=   <C^+_{a,up}C_{b,up} - C^+_{a,dw}C_{b,dw}>
-       ! O_uu  = a_up + b_up
-       ! O_dd  = a_dw + b_dw
-       !|v_up> = O_uu|v>
-       !|v_dw> = O_dd|v> 
-       ! Theta_uu = <v_up|v_up>
-       ! Theta_dd = <v_dw|v_dw>
-       do iorb=1,Norb
-          do jorb=iorb+1,Norb
              !
-             !|v_up> = (C_aup + C_bup)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[1,1],isector,jsector)
-                theta_upup(iorb,jorb) = theta_upup(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                deallocate(vvinit)
-             endif
-             !
-             !|v_dw> = (C_adw + C_bdw)|>
-             jsector = getCsector(1,2,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[2,2],isector,jsector)
-                theta_dwdw(iorb,jorb) = theta_dwdw(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                deallocate(vvinit)
-             endif
-          enddo
-       enddo
-       !
-       !<T^x_ab>:=   <C^+_{a,up}C_{b,dw} + C^+_{a,dw}C_{b,up}>
-       ! O_ud  = a_up + b_dw
-       ! O_du  = a_dw + b_up
-       !|v_ud> = O_ud|v>
-       !|v_du> = O_du|v> 
-       ! Theta_ud = <v_ud|v_ud>
-       ! Theta_du = <v_du|v_du>       
-       do iorb=1,Norb
-          do jorb=iorb+1,Norb
-             !
-             !|v_ud> = (C_aup + C_bdw)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[1,2],isector,jsector)
-                theta_updw(iorb,jorb) = theta_updw(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                deallocate(vvinit)
-             endif
-             !
-             !|v_du> = (C_adw + C_bup)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[2,1],isector,jsector)
-                theta_dwup(iorb,jorb) = theta_dwup(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                deallocate(vvinit)
-             endif
-          enddo
-       enddo
-       !
-       !<T^y_ab>:= -i<C^+_{a,up}C_{b,dw} - C^+_{a,dw}C_{b,up}>
-       ! K_ud  = a_up - i*b_dw
-       ! K_du  = a_dw - i*b_up
-       !|w_ud> = K_ud|v>
-       !|w_du> = K_du|v> 
-       ! Omega_ud = <v_ud|v_ud>
-       ! Omega_du = <v_du|v_du>    
-       do iorb=1,Norb
-          do jorb=iorb+1,Norb
-             !|w_ud> = (C_aup - xi*C_bdw)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,-xi],[-1,-1],[iorb,jorb],[1,2],isector,jsector)
-                omega_updw(iorb,jorb) = omega_updw(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                if(allocated(vvinit))deallocate(vvinit)
-             endif
-             !
-             !|w_du> = (C_adw - i*C_bup)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,-xi],[-1,-1],[iorb,jorb],[2,1],isector,jsector)
-                omega_dwup(iorb,jorb) = omega_dwup(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                if(allocated(vvinit))deallocate(vvinit)
-             endif
-             !
-          enddo
-       enddo
-       !
-       if(allocated(v_state))deallocate(v_state)
-       !
-    enddo
-    ! <S_ab>  = Theta_uu + Theta_dd - n_a - n_b
-    ! <T^z_ab>= Theta_uu - Theta_dd - m_a - m_b
-    ! <T^x_ab>= Theta_ud + Theta_du - n_a - n_b
-    ! <T^y_ab>= Omega_ud - Omega_du - m_a - m_b
-    if(MpiMaster)then
-       do iorb=1,Norb
-          do jorb=iorb+1,Norb
-             exct_s0(iorb,jorb) = theta_upup(iorb,jorb) + theta_dwdw(iorb,jorb) - dens(iorb) - dens(jorb)
-             exct_tz(iorb,jorb) = theta_upup(iorb,jorb) - theta_dwdw(iorb,jorb) - magZ(iorb) - magZ(jorb)
-             exct_tx(iorb,jorb) = theta_updw(iorb,jorb) + theta_dwup(iorb,jorb) - dens(iorb) - dens(jorb)
-             exct_ty(iorb,jorb) = omega_updw(iorb,jorb) - omega_dwup(iorb,jorb) - magZ(iorb) + magZ(jorb)
-          enddo
-       enddo
-    endif
-
-    !SINGLE PARTICLE IMPURITY DENSITY MATRIX
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")&
-         "DEBUG observables_nonsu2:  eval single particle density matrix <C^+_a C_b>"
-#endif
-    if(allocated(single_particle_density_matrix)) deallocate(single_particle_density_matrix)
-    allocate(single_particle_density_matrix(Nspin,Nspin,Norb,Norb));single_particle_density_matrix=zero
-    if(allocated(full_denmat)) deallocate(full_denmat)
-    allocate(full_denmat(Nspin,Nspin,Ns,Ns));full_denmat=zero
-    do istate=1,state_list%size
-       isector = es_return_sector(state_list,istate)
-       Ei      = es_return_energy(state_list,istate)
-       v_state    =  es_return_cvec(state_list,istate)
-       !
-#ifdef _DEBUG
-       if(ed_verbose>3)write(Logfile,"(A)")&
-            "DEBUG observables_nonsu2: get contribution from state:"//str(istate)
-#endif
-       !
-       peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
-       peso = peso/zeta_function
-       !
-       if(Mpimaster)then
-          call build_sector(isector,sectorI)
-          !Diagonal densities
-          do ispin=1,Nspin
-             do iorb=1,Norb
-                isite=iorb + (ispin-1)*Norb
-                do m=1,sectorI%Dim
-                   iph  = (m-1)/(sectorI%DimEl)+1
-                   i_el = mod(m-1,sectorI%DimEl)+1
-                   i  = sectorI%H(1)%map(i_el)
-                   ib = bdecomp(i,2*Ns)
-                   single_particle_density_matrix(ispin,ispin,iorb,iorb) = &
-                        single_particle_density_matrix(ispin,ispin,iorb,iorb) + &
-                        peso*ib(isite)*conjg(v_state(m))*v_state(m)
-                enddo
-             enddo
-          enddo
-          !off-diagonal
-          do ispin=1,Nspin
-             do jspin=1,Nspin
-                do iorb=1,Norb
-                   do jorb=1,Norb
-                      if((bath_type=="normal").and.(iorb/=jorb))cycle
-                      ! if(bath_type=="replica".and.Jz_basis)then
-                      !    if((.not.dmft_bath%mask(ispin,jspin,iorb,jorb,1)).AND.&
-                      !         (.not.dmft_bath%mask(ispin,jspin,iorb,jorb,2)))cycle
-                      ! endif
-                      isite=iorb + (ispin-1)*Norb
-                      jsite=jorb + (jspin-1)*Norb
-                      do m=1,sectorI%Dim
-                         iph  = (m-1)/(sectorI%DimEl)+1
-                         i_el = mod(m-1,sectorI%DimEl)+1
-                         i  = sectorI%H(1)%map(i_el)
-                         ib = bdecomp(i,2*Ns)
-                         if((ib(jsite)==1).and.(ib(isite)==0))then
-                            call c(jsite,i,r,sgn1)
+             ! Accumulate <c^dag_i c_j> in global Fock order while
+             ! the recovered state and its sector map are available.
+             do ispin=1,Nspin
+                do jspin=1,Nspin
+                   do iorb=1,Ns
+                      do jorb=1,Ns
+                         isite = iorb + (ispin-1)*Ns
+                         jsite = jorb + (jspin-1)*Ns
+                         if(ib(jsite)==0)cycle
+                         if(isite==jsite)then
+                            full_denmat(ispin,jspin,iorb,jorb) = &
+                                 full_denmat(ispin,jspin,iorb,jorb) + gs_weight
+                         elseif(ib(isite)==0)then
+                            call c(jsite,m,r,sgn1)
                             call cdg(isite,r,k,sgn2)
-                            j_el=binary_search(sectorI%H(1)%map,k)
+                            j_el = binary_search(sectorI%H(1)%map,k)
+                            if(j_el==0)error stop "observables_nonsu2: missing final state"
                             j = j_el + (iph-1)*sectorI%DimEl
-
-                            single_particle_density_matrix(ispin,jspin,iorb,jorb) = &
-                                 single_particle_density_matrix(ispin,jspin,iorb,jorb) + &
-                                 peso*sgn1*v_state(m)*sgn2*conjg(v_state(j))
+                            full_denmat(ispin,jspin,iorb,jorb) = &
+                                 full_denmat(ispin,jspin,iorb,jorb) + &
+                                 peso*sgn1*sgn2*v_state(i)*conjg(v_state(j))
                          endif
                       enddo
                    enddo
                 enddo
              enddo
-          enddo
-          do i=1,sectorI%Dim
-            iph  = (i-1)/(sectorI%DimEl)+1
-            i_el = mod(i-1,sectorI%DimEl)+1
-            m  = sectorI%H(1)%map(i_el)
-            ib = bdecomp(m,2*Ns)
-            do ispin=1,Nspin
-               do jspin=1,Nspin
-                  do iorb=1,Ns
-                     do jorb=1,Ns
-                     isite=iorb + (ispin-1)*Ns
-                     jsite=jorb + (jspin-1)*Ns
-                     ! diagonal
-                     if( isite==jsite )then
-                        full_denmat(ispin,jspin,iorb,jorb) = &
-                        full_denmat(ispin,jspin,iorb,jorb) + dble(ib(isite))*peso*(v_state(i))*conjg(v_state(i))
-                     elseif( (ib(jsite)==1) .and. (ib(isite)==0) )then
-                        call c(jsite,m,r,sgn1)
-                        call cdg(isite,r,k,sgn2)
-                        j_el=binary_search(sectorI%H(1)%map,k)
-                        j = j_el + (iph-1)*sectorI%DimEl
-                        !
-                        full_denmat(ispin,jspin,iorb,jorb) = &
-                           full_denmat(ispin,jspin,iorb,jorb) + peso*sgn1*v_state(i)*sgn2*conjg(v_state(j))
-                     endif
-                     enddo
-                  enddo
-               enddo
-            enddo
-          enddo
+           enddo
           call delete_sector(sectorI)
        endif
        if(allocated(v_state))deallocate(v_state)
@@ -533,58 +264,76 @@ contains
     if(ed_verbose>2)write(Logfile,"(A)")""
 #endif
     !
-    write(LOGfile,"(A,10f18.12,f18.12)")"dens"//reg(ed_file_suffix)//"=",(dens(iorb),iorb=1,Norb),sum(dens)
-    write(LOGfile,"(A,10f18.12)")    "docc"//reg(ed_file_suffix)//"=",(docc(iorb),iorb=1,Norb)
-    write(LOGfile,"(A,10f18.12)")    "magX"//reg(ed_file_suffix)//"=",(magX(iorb),iorb=1,Norb)
-    write(LOGfile,"(A,10f18.12)")    "magY"//reg(ed_file_suffix)//"=",(magY(iorb),iorb=1,Norb)
-    write(LOGfile,"(A,10f18.12)")    "magZ"//reg(ed_file_suffix)//"=",(magz(iorb),iorb=1,Norb)
-    !
-    write(LOGfile,"(A)",advance="no")"exS0"//reg(ed_file_suffix)//"="
-    do iorb=1,Norb
-       do jorb=iorb+1,Norb
-          write(LOGfile,"(20(F18.12,1X))")exct_s0(iorb,jorb)
+    ! The down-spin offset in the full basis is Ns. Restrict both
+    ! orbital indices only after evaluating the full density matrix.
+    if(MpiMaster)then
+       single_particle_density_matrix = full_denmat(:,:,:Norb,:Norb)
+       do iorb=1,Norb
+          magX(iorb) = 2d0*real(full_denmat(1,2,iorb,iorb),8)
+          magY(iorb) = 2d0*aimag(full_denmat(1,2,iorb,iorb))
+          ! Hermitian interorbital bilinears, stored for a < b.
+          do jorb=iorb+1,Norb
+             associate(rho=>full_denmat(:,:,iorb,jorb))
+               exct_S0(iorb,jorb) = 2d0*real(rho(1,1)+rho(2,2),8)
+               exct_Tx(iorb,jorb) = 2d0*real(rho(1,2)+rho(2,1),8)
+               exct_Ty(iorb,jorb) = 2d0*aimag(rho(1,2)-rho(2,1))
+               exct_Tz(iorb,jorb) = 2d0*real(rho(1,1)-rho(2,2),8)
+             end associate
+          enddo
        enddo
-    enddo
-    write(LOGfile,"(A)",advance="no")"exTX"//reg(ed_file_suffix)//"="
-    do iorb=1,Norb
-       do jorb=iorb+1,Norb
-          write(LOGfile,"(20(F18.12,1X))")exct_tx(iorb,jorb)
+       write(LOGfile,"(A,10f18.12,f18.12)")"dens"//reg(ed_file_suffix)//"=",(dens(iorb),iorb=1,Norb),sum(dens)
+       write(LOGfile,"(A,10f18.12)")    "docc"//reg(ed_file_suffix)//"=",(docc(iorb),iorb=1,Norb)
+       write(LOGfile,"(A,10f18.12)")    "magX"//reg(ed_file_suffix)//"=",(magX(iorb),iorb=1,Norb)
+       write(LOGfile,"(A,10f18.12)")    "magY"//reg(ed_file_suffix)//"=",(magY(iorb),iorb=1,Norb)
+       write(LOGfile,"(A,10f18.12)")    "magZ"//reg(ed_file_suffix)//"=",(magz(iorb),iorb=1,Norb)
+       !
+       write(LOGfile,"(A)",advance="no")"exS0"//reg(ed_file_suffix)//"="
+       do iorb=1,Norb
+          do jorb=iorb+1,Norb
+             write(LOGfile,"(20(F18.12,1X))")exct_s0(iorb,jorb)
+          enddo
        enddo
-    enddo
-    write(LOGfile,"(A)",advance="no")"exTY"//reg(ed_file_suffix)//"="
-    do iorb=1,Norb
-       do jorb=iorb+1,Norb
-          write(LOGfile,"(20(F18.12,1X))")exct_ty(iorb,jorb)
+       write(LOGfile,"(A)",advance="no")"exTX"//reg(ed_file_suffix)//"="
+       do iorb=1,Norb
+          do jorb=iorb+1,Norb
+             write(LOGfile,"(20(F18.12,1X))")exct_tx(iorb,jorb)
+          enddo
        enddo
-    enddo
-    write(LOGfile,"(A)",advance="no")"exTZ"//reg(ed_file_suffix)//"="
-    do iorb=1,Norb
-       do jorb=iorb+1,Norb
-          write(LOGfile,"(20(F18.12,1X))")exct_tz(iorb,jorb)
+       write(LOGfile,"(A)",advance="no")"exTY"//reg(ed_file_suffix)//"="
+       do iorb=1,Norb
+          do jorb=iorb+1,Norb
+             write(LOGfile,"(20(F18.12,1X))")exct_ty(iorb,jorb)
+          enddo
        enddo
-    enddo
-    !
-    do iorb=1,Norb
-       ed_dens_up(iorb)=dens_up(iorb)
-       ed_dens_dw(iorb)=dens_dw(iorb)
-       ed_dens(iorb)   =dens(iorb)
-       ed_docc(iorb)   =docc(iorb)
-       ed_mag(1,iorb)  =magX(iorb)
-       ed_mag(2,iorb)  =magY(iorb)
-       ed_mag(3,iorb)  =magZ(iorb)
-       do jorb=1,Norb
-          ed_exct(1,iorb,jorb) = exct_S0(iorb,jorb)
-          ed_exct(2,iorb,jorb) = exct_Tx(iorb,jorb)
-          ed_exct(3,iorb,jorb) = exct_Ty(iorb,jorb)
-          ed_exct(4,iorb,jorb) = exct_Tz(iorb,jorb)
+       write(LOGfile,"(A)",advance="no")"exTZ"//reg(ed_file_suffix)//"="
+       do iorb=1,Norb
+          do jorb=iorb+1,Norb
+             write(LOGfile,"(20(F18.12,1X))")exct_tz(iorb,jorb)
+          enddo
        enddo
-    enddo
-    ed_dens_ph = dens_ph
-    ed_X_ph = X_ph
-    ed_X2_ph = X2_ph
-    !
-    ed_imp_info=[s2tot,egs]
-    !
+       !
+       do iorb=1,Norb
+          ed_dens_up(iorb)=dens_up(iorb)
+          ed_dens_dw(iorb)=dens_dw(iorb)
+          ed_dens(iorb)   =dens(iorb)
+          ed_docc(iorb)   =docc(iorb)
+          ed_mag(1,iorb)  =magX(iorb)
+          ed_mag(2,iorb)  =magY(iorb)
+          ed_mag(3,iorb)  =magZ(iorb)
+          do jorb=1,Norb
+             ed_exct(1,iorb,jorb) = exct_S0(iorb,jorb)
+             ed_exct(2,iorb,jorb) = exct_Tx(iorb,jorb)
+             ed_exct(3,iorb,jorb) = exct_Ty(iorb,jorb)
+             ed_exct(4,iorb,jorb) = exct_Tz(iorb,jorb)
+          enddo
+       enddo
+       ed_dens_ph = dens_ph
+       ed_X_ph = X_ph
+       ed_X2_ph = X2_ph
+       !
+       ed_imp_info=[s2tot,egs]
+       !
+    endif
 
 #ifdef _MPI
     if(MpiStatus)then
@@ -695,7 +444,6 @@ subroutine local_energy_nonsu2()
                     call cdg(iorb,k1,k2,sg2)
                     j_el=binary_search(sectorI%H(1)%map,k2)
                     j = j_el + (iph-1)*sectorI%DimEl
-                    if(Jz_basis.and.j==0)cycle
                     ed_Eknot = ed_Eknot + impHloc(1,1,iorb,jorb)*sg1*sg2*v_state(i)*conjg(v_state(j))*peso
                  endif
                  !SPIN DW
@@ -704,7 +452,6 @@ subroutine local_energy_nonsu2()
                     call cdg(iorb+Ns,k1,k2,sg2)
                     j_el=binary_search(sectorI%H(1)%map,k2)
                     j = j_el + (iph-1)*sectorI%DimEl
-                    if(Jz_basis.and.j==0)cycle
                     ed_Eknot = ed_Eknot + impHloc(Nspin,Nspin,iorb,jorb)*sg1*sg2*v_state(i)*conjg(v_state(j))*peso
                  endif
               enddo
@@ -718,7 +465,6 @@ subroutine local_energy_nonsu2()
                     call cdg(iorb,k1,k2,sg2)
                     j_el=binary_search(sectorI%H(1)%map,k2)
                     j = j_el + (iph-1)*sectorI%DimEl
-                    if(Jz_basis.and.j==0)cycle
                     ed_Eknot = ed_Eknot + impHloc(1,Nspin,iorb,jorb)*sg1*sg2*v_state(i)*conjg(v_state(j))*peso
                  endif
                  !DW-UP
@@ -727,7 +473,6 @@ subroutine local_energy_nonsu2()
                     call cdg(iorb+Ns,k1,k2,sg2)
                     j_el=binary_search(sectorI%H(1)%map,k2)
                     j = j_el + (iph-1)*sectorI%DimEl
-                    if(Jz_basis.and.j==0)cycle
                     ed_Eknot = ed_Eknot + impHloc(Nspin,1,iorb,jorb)*sg1*sg2*v_state(i)*conjg(v_state(j))*peso
                  endif
               enddo
@@ -783,7 +528,6 @@ subroutine local_energy_nonsu2()
                        j_el = binary_search(sectorI%H(1)%map,k4)
                        j = j_el + (iph-1)*sectorI%DimEl
                        
-                       if(Jz_basis.and.j==0)cycle
                        ed_Epot = ed_Epot + Jx_internal(iorb,jorb)*sg1*sg2*sg3*sg4*v_state(i)*conjg(v_state(j))*peso
                        ed_Dse  = ed_Dse  + sg1*sg2*sg3*sg4*v_state(i)*conjg(v_state(j))*peso
                     endif
@@ -810,7 +554,6 @@ subroutine local_energy_nonsu2()
                        call cdg(iorb,k3,k4,sg4)
                        j_el=binary_search(sectorI%H(1)%map,k4)
                        j = j_el + (iph-1)*sectorI%DimEl
-                       if(Jz_basis.and.j==0)cycle
                        ed_Epot = ed_Epot + Jp_internal(iorb,jorb)*sg1*sg2*sg3*sg4*v_state(i)*conjg(v_state(j))*peso
                        ed_Dph  = ed_Dph  + sg1*sg2*sg3*sg4*v_state(i)*conjg(v_state(j))*peso
                     endif
@@ -829,7 +572,6 @@ subroutine local_energy_nonsu2()
                     call cdg(iorb,k1,k2,sg2)
                     j_el=binary_search(sectorI%H(1)%map,k2)
                     j = j_el + (iph-1)*sectorI%DimEl
-                    if(Jz_basis.and.j==0)cycle
                     ed_Epot = ed_Epot + mfHloc(1,1,iorb,jorb)*sg1*sg2*v_state(i)*conjg(v_state(j))*peso
                  endif
                  !SPIN DW
@@ -838,7 +580,6 @@ subroutine local_energy_nonsu2()
                     call cdg(iorb+Ns,k1,k2,sg2)
                     j_el=binary_search(sectorI%H(1)%map,k2)
                     j = j_el + (iph-1)*sectorI%DimEl
-                    if(Jz_basis.and.j==0)cycle
                     ed_Epot = ed_Epot + mfHloc(Nspin,Nspin,iorb,jorb)*sg1*sg2*v_state(i)*conjg(v_state(j))*peso
                  endif
               enddo
@@ -852,7 +593,6 @@ subroutine local_energy_nonsu2()
                     call cdg(iorb,k1,k2,sg2)
                     j_el=binary_search(sectorI%H(1)%map,k2)
                     j = j_el + (iph-1)*sectorI%DimEl
-                    if(Jz_basis.and.j==0)cycle
                     ed_Epot = ed_Epot + mfHloc(1,Nspin,iorb,jorb)*sg1*sg2*v_state(i)*conjg(v_state(j))*peso
                  endif
                  !DW-UP
@@ -861,7 +601,6 @@ subroutine local_energy_nonsu2()
                     call cdg(iorb+Ns,k1,k2,sg2)
                     j_el=binary_search(sectorI%H(1)%map,k2)
                     j = j_el + (iph-1)*sectorI%DimEl
-                    if(Jz_basis.and.j==0)cycle
                     ed_Epot = ed_Epot + mfHloc(Nspin,1,iorb,jorb)*sg1*sg2*v_state(i)*conjg(v_state(j))*peso
                  endif
               enddo
@@ -902,7 +641,6 @@ subroutine local_energy_nonsu2()
                  !
                  j_el=binary_search(sectorI%H(1)%map,k4)
                  j = j_el + (iph-1)*sectorI%DimEl
-                 if(Jz_basis.and.j==0)cycle
                  ed_Epot = ed_Epot + coulomb_sundry(iline)%U*sg1*sg2*sg3*sg4*v_state(i)*conjg(v_state(j))*peso
                  !
                  !

@@ -299,7 +299,7 @@ contains
   !###################################################################################################
   subroutine ed_pre_diag
     integer                          :: Nup,Ndw,Mup,Mdw
-    integer                          :: Sz,N,Rz,M,twoJz,twoIz
+    integer                          :: Sz,N,Rz,M
     integer                          :: i,iud,iorb
     integer                          :: isector,jsector
     integer                          :: unit,unit2,status,istate,ishift,isign

@@ -1,7 +1,7 @@
   do i=MpiIstart,MpiIend
      i_el = mod(i-1,DimEl) + 1
      iph = (i-1)/DimEl + 1
-     m  = Hsector%H(1)%map(i_el)
+     m  = FockMap(i_el)
      ib = bdecomp(m,2*Ns)
      !
      do iorb=1,Norb
@@ -41,7 +41,7 @@
            if (Jcondition) then
               call c(jorb,m,k1,sg1)
               call cdg(iorb,k1,k2,sg2)
-              j_el = binary_search(Hsector%H(1)%map,k2)
+              j_el = binary_search(FockMap,k2)
               j = j_el + (iph-1)*DimEl
               htmp = conjg(impHloc(1,1,iorb,jorb)+mfHloc(1,1,iorb,jorb))*sg1*sg2
               !
@@ -61,7 +61,7 @@
            if (Jcondition) then
               call c(jorb+Ns,m,k1,sg1)
               call cdg(iorb+Ns,k1,k2,sg2)
-              j_el = binary_search(Hsector%H(1)%map,k2)
+              j_el = binary_search(FockMap,k2)
               j = j_el + (iph-1)*DimEl
               htmp = conjg(impHloc(Nspin,Nspin,iorb,jorb))*sg1*sg2
               htmp = htmp + conjg(mfHloc(2,2,iorb,jorb))*sg1*sg2
@@ -92,7 +92,7 @@
               if(Jcondition)then
                  call c(ibeta,m,k1,sg1)
                  call cdg(ialfa,k1,k2,sg2)
-                 j_el = binary_search(Hsector%H(1)%map,k2)
+                 j_el = binary_search(FockMap,k2)
                  j = j_el + (iph-1)*DimEl
                  htmp = conjg(impHloc(ispin,jspin,iorb,jorb)+mfHloc(ispin,jspin,iorb,jorb))*sg1*sg2
                  !
@@ -124,7 +124,7 @@
               if (Jcondition) then
                  call c(jorb+Ns,m,k1,sg1)
                  call cdg(iorb+Ns,k1,k2,sg2)
-                 j_el = binary_search(Hsector%H(1)%map,k2)
+                 j_el = binary_search(FockMap,k2)
                  j = j_el + (iph-1)*DimEl
                  !
                  htmp = exc_field(1)*sg1*sg2
@@ -149,7 +149,7 @@
               if (Jcondition) then
                  call c(jorb,m,k1,sg1)
                  call cdg(iorb,k1,k2,sg2)
-                 j_el = binary_search(Hsector%H(1)%map,k2)
+                 j_el = binary_search(FockMap,k2)
                  j = j_el + (iph-1)*DimEl
                  !
                  htmp = exc_field(1)*sg1*sg2
@@ -178,7 +178,7 @@
               if (Jcondition) then
                  call c(jorb,m,k1,sg1)
                  call cdg(iorb+Ns,k1,k2,sg2)
-                 j_el = binary_search(Hsector%H(1)%map,k2)
+                 j_el = binary_search(FockMap,k2)
                  j = j_el + (iph-1)*DimEl
                  !
                  htmp = exc_field(2)*sg1*sg2
@@ -203,7 +203,7 @@
               if (Jcondition) then
                  call c(jorb+Ns,m,k1,sg1)
                  call cdg(iorb,k1,k2,sg2)
-                 j_el = binary_search(Hsector%H(1)%map,k2)
+                 j_el = binary_search(FockMap,k2)
                  j = j_el + (iph-1)*DimEl
                  !
                  htmp = exc_field(2)*sg1*sg2
@@ -233,6 +233,7 @@
 
      !Evaluate: F.dot.S = sum_i={x,y,z} F_i.S^i     
      if(any(spin_field/=0d0))then
+        htmp = zero
         !
         !F_z.S^z:= F_z.(C^+_{a,up}C_{a,up}-C^+_{a,dw}C_{a,dw})=F_z.n_up-n_dw
         do iorb=1,Norb
@@ -253,7 +254,7 @@
            if (Jcondition) then
               call c(iorb,m,k1,sg1)
               call cdg(iorb+Ns,k1,k2,sg2)
-              j = binary_search(Hsector%H(1)%map,k2)
+              j = binary_search(FockMap,k2)
               !
               htmp = spin_field(iorb,1)*sg1*sg2
               select case(MpiStatus)
@@ -276,7 +277,7 @@
            if (Jcondition) then
               call c(iorb+Ns,m,k1,sg1)
               call cdg(iorb,k1,k2,sg2)
-              j = binary_search(Hsector%H(1)%map,k2)
+              j = binary_search(FockMap,k2)
               !
               htmp = spin_field(iorb,1)*sg1*sg2
               select case(MpiStatus)

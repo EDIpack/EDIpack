@@ -38,7 +38,6 @@ MODULE ED_SECTOR
      !
      module procedure :: get_Sector_normal
      module procedure :: get_Sector_superc
-     module procedure :: get_Sector_nonsu2
   end interface get_Sector
 
   interface get_QuantumNumbers
@@ -174,7 +173,6 @@ contains
     logical            :: itrace_
     integer            :: iup,idw
     integer            :: nup_,ndw_,sz_,nt_
-    integer            :: twoSz_,twoLz_,twoJz
     integer            :: dim,iud,i,iorb,impDIM
     integer            :: ivec(Ns),jvec(Ns)
     integer            :: iImp,iImpUp,iImpDw
@@ -287,87 +285,39 @@ contains
        !
        allocate(self%H(1))
        !
-       if(Jz_basis)then
-          self%Ntot  = getN(isector)
+       !
+       self%Ntot  = getN(isector)
 #ifdef _DEBUG
-          if(ed_verbose>3)write(Logfile,"(A,I4)")&
-               "DEBUG build_sector: sector:"//str(isector)//"- N",self%Ntot
+       if(ed_verbose>3)write(Logfile,"(A,I4)")&
+            "DEBUG build_sector: sector:"//str(isector)//"- N",self%Ntot
 #endif
-          self%DimPh = Nph+1
-          self%DimEl = getDim(isector)/(Nph+1)
-          self%Dim   = self%DimEl*self%DimPh
-          self%twoJz = gettwoJz(isector)
-          if(itrace_)then
-             call map_allocate(self%H,[self%DimEl],impDIM)
-          else
-             call map_allocate(self%H,[self%DimEl])
-          endif
-          dim=0
-          do idw=0,2**Ns-1
-             ndw_= popcnt(idw)
-             jvec = bdecomp(idw,Ns)
-             do iup=0,2**Ns-1
-                nup_ = popcnt(iup)
-                ivec = bdecomp(iup,Ns)
-                nt_     = nup_ + ndw_
-                twoSz_  = nup_ - ndw_
-                twoLz_  = 0
-                do ibath=0,Nbath
-                   do iorb=1,Norb
-                      twoLz_ = twoLz_ + 2 * Lzdiag(iorb) * ivec(iorb+Norb*ibath)  &
-                           + 2 * Lzdiag(iorb) * jvec(iorb+Norb*ibath)
-                   enddo
-                enddo
-                if(self%Ntot == nt_  .AND. self%twoJz==(twoSz_+twoLz_) )then
-                   dim=dim+1
-                   self%H(1)%map(dim) = iup + idw*2**Ns
-                   if(.not.itrace_)cycle
-                   iImpUp  = ibits(iup,0,Norb)
-                   iImpDw  = ibits(idw,0,Norb)
-                   iBathUp = ibits(iup,Norb,Norb*Nbath)
-                   iBathDw = ibits(idw,Norb,Norb*Nbath)
-                   iImp    = iImpUp  + iImpDw*(2**Norb)
-                   iBath   = iBathUp + iBathDw*(2**Ns)
-                   call sp_insert_state(self%H(1)%sp,iImp,iBath,dim)
-                endif
-             enddo
-          enddo
-          !
+       self%DimPh = Nph+1
+       self%DimEl = getDim(isector)/(Nph+1)
+       self%Dim   = self%DimEl*self%DimPh
+       if(itrace_)then
+          call map_allocate(self%H,[self%DimEl],impDIM)
        else
-          !
-          self%Ntot  = getN(isector)
-#ifdef _DEBUG
-          if(ed_verbose>3)write(Logfile,"(A,I4)")&
-               "DEBUG build_sector: sector:"//str(isector)//"- N",self%Ntot
-#endif
-          self%DimPh = Nph+1
-          self%DimEl = getDim(isector)/(Nph+1)
-          self%Dim   = self%DimEl*self%DimPh
-          if(itrace_)then
-             call map_allocate(self%H,[self%DimEl],impDIM)
-          else
-             call map_allocate(self%H,[self%DimEl])
-          endif
-          dim=0
-          do idw=0,2**Ns-1
-             ndw_= popcnt(idw)
-             do iup=0,2**Ns-1
-                nup_ = popcnt(iup)
-                nt_  = nup_ + ndw_
-                if(nt_ /= self%Ntot)cycle
-                dim=dim+1
-                self%H(1)%map(dim) = iup + idw*2**Ns
-                if(.not.itrace_)cycle
-                iImpUp  = ibits(iup,0,Norb)
-                iImpDw  = ibits(idw,0,Norb)
-                iBathUp = ibits(iup,Norb,Norb*Nbath)
-                iBathDw = ibits(idw,Norb,Norb*Nbath)
-                iImp    = iImpUp  + iImpDw*(2**Norb)
-                iBath   = iBathUp + iBathDw*(2**Ns)
-                call sp_insert_state(self%H(1)%sp,iImp,iBath,dim)
-             enddo
-          enddo
+          call map_allocate(self%H,[self%DimEl])
        endif
+       dim=0
+       do idw=0,2**Ns-1
+          ndw_= popcnt(idw)
+          do iup=0,2**Ns-1
+             nup_ = popcnt(iup)
+             nt_  = nup_ + ndw_
+             if(nt_ /= self%Ntot)cycle
+             dim=dim+1
+             self%H(1)%map(dim) = iup + idw*2**Ns
+             if(.not.itrace_)cycle
+             iImpUp  = ibits(iup,0,Norb)
+             iImpDw  = ibits(idw,0,Norb)
+             iBathUp = ibits(iup,Norb,Ns-Norb)
+             iBathDw = ibits(idw,Norb,Ns-Norb)
+             iImp    = iImpUp  + iImpDw*(2**Norb)
+             iBath   = iBathUp + iBathDw*(2**Ns)
+             call sp_insert_state(self%H(1)%sp,iImp,iBath,dim)
+          enddo
+       enddo
     end select
     self%Nlanc  = min(self%Dim,lanc_nGFiter)
     self%status = .true.
@@ -393,7 +343,6 @@ contains
     self%Ndw=0
     self%Sz=-1000
     self%Ntot=-1
-    self%twoJz=-1000
     self%Nlanc=0
     self%status=.false.
   end subroutine delete_sector
@@ -584,15 +533,9 @@ contains
                   'From:',sectorI%index,sectorI%Sz,&
                   ' -> apply C  :',sectorJ%index,sectorJ%Sz
           case ("nonsu2")
-             if(Jz_basis)then
-                write(LOGfile,"(A,I6,I3,A,I6,I3)")&
-                     'From:',sectorI%index,sectorI%twoJz/2.,&
-                     ' -> apply C  :',sectorJ%index,sectorJ%twoJz/2
-             else
-                write(LOGfile,"(A,I6,I3,A,I6,I3)")&
-                     'From:',sectorI%index,sectorI%Ntot,&
-                     ' -> apply C  :',sectorJ%index,sectorJ%Ntot
-             endif
+             write(LOGfile,"(A,I6,I3,A,I6,I3)")&
+                  'From:',sectorI%index,sectorI%Ntot,&
+                  ' -> apply C  :',sectorJ%index,sectorJ%Ntot
           end select
        endif
        !
@@ -773,15 +716,9 @@ contains
                   'From:',sectorI%index,sectorI%Sz,&
                   ' -> apply C^+:',sectorJ%index,sectorJ%Sz
           case ("nonsu2")
-             if(Jz_basis)then
-                write(LOGfile,"(A,I6,I3,A,I6,I3)")&
-                     'From:',sectorI%index,sectorI%twoJz/2.,&
-                     ' -> apply C^+:',sectorJ%index,sectorJ%twoJz/2
-             else
-                write(LOGfile,"(A,I6,I3,A,I6,I3)")&
-                     'From:',sectorI%index,sectorI%Ntot,&
-                     ' -> apply C^+:',sectorJ%index,sectorJ%Ntot
-             endif
+             write(LOGfile,"(A,I6,I3,A,I6,I3)")&
+                  'From:',sectorI%index,sectorI%Ntot,&
+                  ' -> apply C^+:',sectorJ%index,sectorJ%Ntot
           end select
        endif
        select case(ed_mode)
@@ -1053,15 +990,9 @@ contains
                   'From:',sectorI%index,sectorI%Sz,&
                   ' -> apply:',Ostr,sectorJ%index,sectorJ%Sz
           case ("nonsu2")
-             if(Jz_basis)then                    
-                write(LOGfile,"(A,I6,I3,A,A"//str(N)//",I6,I3))")&
-                     'From:',sectorI%index,sectorI%twoJz/2.,&
-                     ' -> apply:',Ostr,sectorJ%index,sectorJ%twoJz/2
-             else
-                write(LOGfile,"(A,I6,I3,A,A"//str(N)//",I6,I3))")&
-                     'From:',sectorI%index,sectorI%Ntot,&
-                     ' -> apply:',Ostr,sectorJ%index,sectorJ%Ntot
-             endif
+             write(LOGfile,"(A,I6,I3,A,A"//str(N)//",I6,I3))")&
+                  'From:',sectorI%index,sectorI%Ntot,&
+                  ' -> apply:',Ostr,sectorJ%index,sectorJ%Ntot
           end select
        endif
        !
@@ -1247,13 +1178,8 @@ contains
              write(LOGfile,"(A,I6,I3)")&
                   'apply Sz :',sectorI%index,sectorI%Sz
           case ("nonsu2")
-             if(Jz_basis)then
-                write(LOGfile,"(A,I6,I3)")&
-                     'apply Sz :',sectorI%index,sectorI%twoJz/2.
-             else
-                write(LOGfile,"(A,I6,I3)")&
-                     'apply Sz :',sectorI%index,sectorI%Ntot
-             endif
+             write(LOGfile,"(A,I6,I3)")&
+                  'apply Sz :',sectorI%index,sectorI%Ntot
           end select
        endif
        !
@@ -1408,13 +1334,8 @@ contains
              write(LOGfile,"(A,I6,I3)")&
                   'apply N  :',sectorI%index,sectorI%Sz
           case ("nonsu2")
-             if(Jz_basis)then
-                write(LOGfile,"(A,I6,I3)")&
-                     'apply N  :',sectorI%index,sectorI%twoJz/2.
-             else
-                write(LOGfile,"(A,I6,I3)")&
-                     'apply N  :',sectorI%index,sectorI%Ntot
-             endif
+             write(LOGfile,"(A,I6,I3)")&
+                  'apply N  :',sectorI%index,sectorI%Ntot
           end select
        endif
        !
@@ -1576,15 +1497,7 @@ contains
     isector=getSector(QN,1)
   end subroutine get_Sector_superc
   !
-  subroutine get_Sector_nonsu2(QN,twoJz,isector)
-    integer :: QN,twoJz
-    integer :: isector
-    if(Jz_basis)then
-       isector=getSector(QN,twoJz)
-    else
-       isector=getSector(Qn,1)
-    end if
-  end subroutine get_Sector_nonsu2
+
 
 
   subroutine get_QuantumNumbers_normal(isector,N,QN)

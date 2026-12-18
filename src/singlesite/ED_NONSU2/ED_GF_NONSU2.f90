@@ -24,7 +24,7 @@ MODULE ED_GF_NONSU2
 
 
   integer                               :: istate
-  integer                               :: isector,jsector,ksector
+  integer                               :: isector,jsector
   integer                               :: idim,jdim
   integer                               :: isz,jsz
   integer                               :: ialfa,jalfa
@@ -105,7 +105,7 @@ contains
     endif
     !
     !
-    if(bath_type=="normal")then 
+    if(.not.offdiag_gf_flag)then
        if(MPIMASTER)call stop_timer
        return
     else
@@ -176,8 +176,7 @@ contains
        !
        !EVALUATE c^+_{a,s}|v> --> G^>_{s,s;a,a}
        jsector = getCDGsector(1,ispin,isector)
-       if(Jz_basis)jsector = getCDGsector_Jz(iorb,ispin,isector)
-       if(getN(isector)/=Nlevels.and.jsector>=0)then
+       if(getN(isector)/=Nlevels.and.jsector>0)then
           vvinit = apply_op_CDG(v_state,iorb,ispin,isector,jsector)
           call tridiag_Hv_sector_nonsu2(jsector,vvinit,alfa_,beta_,norm2)
           call add_to_lanczos_gf_nonsu2(one*norm2,e_state,alfa_,beta_,1,iorb,iorb,ispin,ispin,1,istate)
@@ -188,8 +187,7 @@ contains
        !
        !EVALUATE c_{a,s}|v> --> G^<_{s,s;a,a}
        jsector = getCsector(1,ispin,isector)
-       if(Jz_basis)jsector = getCsector_Jz(iorb,ispin,isector)
-       if(getN(isector)/=0.and.jsector>=0)then
+       if(getN(isector)/=0.and.jsector>0)then
           vvinit =  apply_op_C(v_state,iorb,ispin,isector,jsector)
           call tridiag_Hv_sector_nonsu2(jsector,vvinit,alfa_,beta_,norm2)
           call add_to_lanczos_gf_nonsu2(one*norm2,e_state,alfa_,beta_,-1,iorb,iorb,ispin,ispin,2,istate)
@@ -228,12 +226,7 @@ contains
        !
        !APPLY (c^+_{jorb,jspin} + c^+_{iorb,ispin})|gs> = [1,1].[C_{+1},C_{+1}].[iorb,jorb].[ispin,jspin]
        jsector = getCDGsector(1,ispin,isector)
-       if(Jz_basis)then
-          jsector = getCDGsector_Jz(iorb,ispin,isector)
-          ksector = getCDGsector_Jz(jorb,jspin,isector)
-          if(getDim(jsector)/=getDim(ksector))stop "lanczos builgf dimensional error"
-       endif
-       if(getN(isector)/=Nlevels.and.jsector>=0)then
+       if(getN(isector)/=Nlevels.and.jsector>0)then
           vvinit = apply_Cops(v_state,[one,one],[1,1],[iorb,jorb],[ispin,jspin],isector,jsector)
           call tridiag_Hv_sector_nonsu2(jsector,vvinit,alfa_,beta_,norm2)
           call add_to_lanczos_gf_nonsu2(one*norm2,e_state,alfa_,beta_,1,iorb,jorb,ispin,jspin,1,istate)
@@ -245,12 +238,7 @@ contains
        !
        !APPLY (c_{jorb,jspin} + c_{iorb,ispin})|gs> =  [1,1].[C_{-1},C_{-1}].[iorb,jorb].[ispin,jspin]
        jsector = getCsector(1,ispin,isector)
-       if(Jz_basis)then
-          jsector = getCsector_Jz(iorb,ispin,isector)
-          ksector = getCsector_Jz(jorb,jspin,isector)
-          if(getDim(jsector)/=getDim(ksector))stop "lanczos builgf dimensional error"
-       endif
-       if(getN(isector)/=0.and.jsector>=0)then
+       if(getN(isector)/=0.and.jsector>0)then
           vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[ispin,jspin],isector,jsector)
           call tridiag_Hv_sector_nonsu2(jsector,vvinit,alfa_,beta_,norm2)
           call add_to_lanczos_gf_nonsu2(one*norm2,e_state,alfa_,beta_,-1,iorb,jorb,ispin,jspin,2,istate)
@@ -262,13 +250,8 @@ contains
        !
        !APPLY (+i*c^+_{jorb,jspin} + c^+_{iorb,ispin})|gs> =  [1,1j].[C_{+1},C_{+1}].[iorb,jorb].[ispin,jspin]
        jsector = getCDGsector(1,ispin,isector)
-       if(Jz_basis)then
-          jsector = getCDGsector_Jz(iorb,ispin,isector)
-          ksector = getCDGsector_Jz(jorb,jspin,isector)
-          if(getDim(jsector)/=getDim(ksector))stop "lanczos builgf dimensional error"
-       endif
        !
-       if(getN(isector)/=Nlevels.and.jsector>=0)then
+       if(getN(isector)/=Nlevels.and.jsector>0)then
           vvinit = apply_Cops(v_state,[one,xi],[1,1],[iorb,jorb],[ispin,jspin],isector,jsector)          
           call tridiag_Hv_sector_nonsu2(jsector,vvinit,alfa_,beta_,norm2)
           call add_to_lanczos_gf_nonsu2(-xi*norm2,e_state,alfa_,beta_,1,iorb,jorb,ispin,jspin,3,istate)
@@ -280,12 +263,7 @@ contains
        !
        !APPLY (-i*c_{jorb,jspin} + c_{iorb,ispin})|gs> =  [1,-1j].[C_{-1},C_{-1}].[iorb,jorb].[ispin,jspin]
        jsector = getCsector(1,ispin,isector)
-       if(Jz_basis)then
-          jsector = getCsector_Jz(iorb,ispin,isector)
-          ksector = getCsector_Jz(jorb,jspin,isector)
-          if(getDim(jsector)/=getDim(ksector))stop "lanczos builgf dimensional error"
-       endif
-       if(getN(isector)/=0.and.jsector>=0)then
+       if(getN(isector)/=0.and.jsector>0)then
           vvinit = apply_Cops(v_state,[one,-xi],[-1,-1],[iorb,jorb],[ispin,jspin],isector,jsector)
           call tridiag_Hv_sector_nonsu2(jsector,vvinit,alfa_,beta_,norm2)
           call add_to_lanczos_gf_nonsu2(-xi*norm2,e_state,alfa_,beta_,-1,iorb,jorb,ispin,jspin,4,istate)
@@ -534,15 +512,14 @@ contains
        do ispin=1,Nspin
           do jspin=1,Nspin
              if(ispin==jspin)cycle
+             if(.not.Gbool(ispin,jspin,iorb,iorb))cycle
              Gf(ispin,jspin,iorb,iorb,:) = 0.5d0*(Gf(ispin,jspin,iorb,iorb,:) &
                   - (one-xi)*(Gf(ispin,ispin,iorb,iorb,:) + Gf(jspin,jspin,iorb,iorb,:)) )
           enddo
        enddo
     enddo
     !
-    select case(bath_type)
-    case ("normal");return
-    case default;
+    if(offdiag_gf_flag)then
        !different orbital, same spin GF: G_{ab}^{ss}(z)
        do ispin=1,Nspin
           do iorb=1,Norb
@@ -557,6 +534,7 @@ contains
           do iorb=1,Norb
              do jorb=1,Norb
                 if(iorb==jorb)cycle
+                if(.not.Gbool(ispin,ispin,iorb,jorb))cycle
                 Gf(ispin,ispin,iorb,jorb,:) = 0.5d0*(Gf(ispin,ispin,iorb,jorb,:) &
                      - (one-xi)*Gf(ispin,ispin,iorb,iorb,:) &
                      - (one-xi)*Gf(ispin,ispin,jorb,jorb,:))
@@ -583,6 +561,7 @@ contains
              do iorb=1,Norb
                 do jorb=1,Norb
                    if(iorb==jorb)cycle
+                   if(.not.Gbool(ispin,jspin,iorb,jorb))cycle
                    Gf(ispin,jspin,iorb,jorb,:) = 0.5d0*(Gf(ispin,jspin,iorb,jorb,:) &
                         - (one-xi)*Gf(ispin,ispin,iorb,iorb,:) &
                         - (one-xi)*Gf(jspin,jspin,jorb,jorb,:))
@@ -591,7 +570,7 @@ contains
           enddo
        enddo
        !
-    end select
+    endif
     !
   contains
     !
@@ -775,11 +754,10 @@ contains
     logical(8),dimension(Nspin,Nspin,Norb,Norb) :: Hmask
     integer                                     :: iorb,jorb,ispin,jspin
     Hmask=.true.
-    if(.not.ed_all_g)then
+    if(.not.ed_all_g.and.(bath_type=="replica".or.bath_type=="general"))then
        select case(bath_type)
        case("replica");Hmask=Hreplica_mask(wdiag=.true.,uplo=.false.)
        case("general");Hmask=Hgeneral_mask(wdiag=.true.,uplo=.false.)
-       case default;stop "ERROR: PrintHmask=FALSE AND BATH_TYPE!=REPLICA/GENERAL"
        end select
     end if
     write(LOGfile,"(A)")"Get mask(G):"
@@ -799,15 +777,13 @@ contains
     integer                                     :: iorb,jorb,ispin,jspin
     logical                                     :: bool
     Hmask=.true.
-    if(.not.ed_all_g)then
+    if(.not.ed_all_g.and.(bath_type=="replica".or.bath_type=="general"))then
        select case(bath_type)
        case("replica");Hmask=Hreplica_mask(wdiag=.true.,uplo=.false.)
        case("general");Hmask=Hgeneral_mask(wdiag=.true.,uplo=.false.)
-       case default;stop "ERROR: PrintHmask=FALSE AND BATH_TYPE!=REPLICA/GENERAL"
        end select
     end if
-    bool=.true.   
-    if(bath_type=="replica".or.bath_type=="general")bool=Hmask(ispin,ispin,iorb,jorb)
+    bool = Hmask(ispin,jspin,iorb,jorb)
   end function Gbool
 
 
