@@ -36,9 +36,6 @@
     integer,intent(in)                  :: nrow,qcol,ncol,qrow,sub_comm
     SCALAR ,intent(in)                  :: a(:,:)
     SCALAR ,intent(out)                 :: b(:,:)
-    SCALAR ,allocatable                :: sendbuf(:),recvbuf(:)
-    integer,allocatable                 :: send_counts(:),send_offset(:)
-    integer,allocatable                 :: recv_counts(:),recv_offset(:)
     integer                             :: comm_size,comm_rank,ierr
     integer                             :: irank,nrows,ncols,row_first,col_first
     integer                             :: ilocal,jlocal,first,last
@@ -60,8 +57,6 @@
     if(comm_size<min(nproc,max(nrow,ncol)))&
          error stop "vector_transpose_MPI: incomplete communicator"
     !
-    allocate(send_counts(0:comm_size-1),send_offset(0:comm_size-1))
-    allocate(recv_counts(0:comm_size-1),recv_offset(0:comm_size-1))
     do irank=0,comm_size-1
        nrows=extent(nrow,irank)
        ncols=extent(ncol,irank)
@@ -74,10 +69,10 @@
        send_offset(irank)=send_offset(irank-1)+send_counts(irank-1)
        recv_offset(irank)=recv_offset(irank-1)+recv_counts(irank-1)
     enddo
-    if(sum(send_counts)/=nrow*qcol.or.sum(recv_counts)/=ncol*qrow)&
+    if(sum(send_counts(:comm_size-1))/=nrow*qcol.or.sum(recv_counts(:comm_size-1))/=ncol*qrow)&
          error stop "vector_transpose_MPI: incomplete active communicator"
     ! MPI permits zero counts but some implementations still inspect buffers.
-    allocate(sendbuf(max(1,nrow*qcol)),recvbuf(max(1,ncol*qrow)))
+    call reserve_transpose_MPI(max(nrow*qcol,ncol*qrow),IS_COMPLEX)
     ! Group all local columns by destination rank.  Within a destination,
     ! keep the original column order and the contiguous row block order.
     row_first=1

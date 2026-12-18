@@ -8,6 +8,10 @@ program factorized_superc
   USE ED_HAMILTONIAN_SUPERC_STORED_HxV, only: ed_buildH_superc_main,spMatVec_superc_main
   USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
   USE ED_VARS_GLOBAL, only: getBathStride,spHtimesV_cc
+#ifdef _MPI
+  USE MPI
+  USE ED_BLOCKS_MPI
+#endif
   USE ED_FACTORIZED_HxV
   USE ED_CUT
   USE ED_BLOCKS
@@ -25,6 +29,14 @@ program factorized_superc
   logical                 :: replicated
   complex(8),parameter    :: gap=(-0.2d0,0.17d0)
   !
+#ifdef _MPI
+  integer :: rank,ierr
+  real(8) :: mpi_errors(3,2,4)
+  !
+  call MPI_Init(ierr)
+  call MPI_Comm_rank(MPI_COMM_WORLD,rank,ierr)
+  mpi_errors = 0
+#endif
   ed_mode = "superc"
   Nph = 0
   DimPh = 1
@@ -137,6 +149,17 @@ program factorized_superc
         deallocate(dmft_bath%e,dmft_bath%d,dmft_bath%v)
      endif
   enddo
+#ifdef _MPI
+  if(rank==0)then
+     print *, "MPI relative serial, relative stored, absolute stored"
+     do ib=1,size(baths)
+        do ic=1,size(cuts)
+           print '(2a10,3es14.5)',baths(ib),cuts(ic),mpi_errors(:,ic,ib)
+        enddo
+     enddo
+  endif
+  call MPI_Finalize(ierr)
+#endif
   print *, "sector/cut checks",checks
   print *, "bath cut max-absolute relative-L2 Hermitian"
   do ib=1,size(baths)
@@ -311,6 +334,14 @@ contains
     real(8)            :: errors(3),normw
     integer            :: i,j
     !
+#ifdef _MPI
+    complex(8),allocatable :: local(:),result(:),global(:)
+    real(8)               :: delta(3)
+    !
+    call init_blocks_MPI(blocks,MPI_COMM_WORLD)
+    call init_factorized_HxV_MPI(blocks,is_complex=.true.)
+    allocate(local(mpiVecDim),result(mpiVecDim),global(merge(n,0,rank==0)))
+#endif
     ! P maps factored coefficients to global Fock order.
     call init_factorized_HxV(blocks,is_complex=.true.)
     spHtimesV_cc => spMatVec_factorized_c
@@ -329,6 +360,28 @@ contains
        endif
        diff = y(:,j)-phase*w(perm)
        normw = max(norm2(abs(w)),epsilon(1d0))
+#ifdef _MPI
+       if(rank==0)global = x(:,j)
+       call scatter_blocks_MPI(global,local)
+       if(j==1)then
+          call apply_factorized_HxV_MPI(local,result)
+       else
+          spHtimesV_cc => spMatVec_factorized_MPI_c
+          call spHtimesV_cc(mpiVecDim,local,result)
+          spHtimesV_cc => spMatVec_factorized_c
+       endif
+       call gather_blocks_MPI(result,global)
+       if(rank==0)then
+          delta(1) = norm2(abs(global-y(:,j)))/normw
+          delta(2) = norm2(abs(global-phase*w(perm)))/normw
+          delta(3) = maxval(abs(global-phase*w(perm)))
+          if(.not.all(delta<=tol))then
+             print *,bath_type,cuts(ic),fixture,isector,delta
+             error stop "MPI factorized H*v"
+          endif
+          mpi_errors(:,ic,ib) = max(mpi_errors(:,ic,ib),delta)
+       endif
+#endif
        errors(1) = max(errors(1),maxval(abs(diff)))
        errors(2) = max(errors(2),norm2(abs(diff))/normw)
     enddo
@@ -344,6 +397,13 @@ contains
     v = 0d0
     call spHtimesV_cc(n,v,w)
     if(any(w/=0d0))error stop "stale H*v"
+#ifdef _MPI
+    local = 0
+    call apply_factorized_HxV_MPI(local,result)
+    if(any(result/=0d0))error stop "stale MPI H*v"
+    call delete_factorized_HxV_MPI()
+    call delete_blocks_MPI()
+#endif
     nullify(spHtimesV_cc)
     call delete_factorized_HxV()
   end subroutine check_product

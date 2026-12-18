@@ -5,6 +5,14 @@ MODULE ED_BLOCKS_MPI
   implicit none
   private
   !
+  ! Shared, non-reentrant transpose scratch, released with the layout.
+  integer,allocatable    :: send_counts(:),send_offset(:),recv_counts(:),recv_offset(:)
+  real(8),allocatable    :: send_d(:),recv_d(:)
+  complex(8),allocatable :: send_c(:),recv_c(:)
+  ! Reserve at least n local coefficients per MPI buffer for the
+  ! selected arithmetic. Standalone transposes also grow on demand.
+  public :: reserve_transpose_MPI
+  !
   ! init_blocks_MPI(blocks,comm) collectively replaces the layout for
   ! identical, ordered blocks on a borrowed sector communicator.
   ! mpiDimRight and mpiDimLeft count local columns of V and transpose(V).
@@ -12,6 +20,8 @@ MODULE ED_BLOCKS_MPI
   ! mpiOffset counts preceding local coefficients in V, mpiVecDim is
   ! their total. No sector maps are copied. Invalid layouts stop.
   ! Call delete_blocks_MPI collectively before releasing comm or MPI.
+  ! Check global dimensions against the active layout on this rank.
+  public :: check_block_MPI
   public :: init_blocks_MPI,delete_blocks_MPI
   integer,protected,public             :: mpiVecDim=0
   integer,protected,public,allocatable :: mpiDimLeft(:),mpiDimRight(:)
@@ -71,6 +81,8 @@ contains
     call MPI_Comm_rank(parent,rank_id,ierr)
     if(ierr/=MPI_SUCCESS)error stop "init_blocks_MPI: MPI_Comm_rank"
     !
+    allocate(send_counts(0:nproc-1),send_offset(0:nproc-1))
+    allocate(recv_counts(0:nproc-1),recv_offset(0:nproc-1))
     allocate(mpiDimLeft(n),mpiDimRight(n),mpiDim(n),mpiDimT(n),mpiOffset(n))
     allocate(mpiNactive(n),mpiBlockComm(n))
     left = blocks%DimLeft
@@ -103,11 +115,42 @@ contains
        call MPI_Comm_free(mpiBlockComm(q),ierr)
        if(ierr/=MPI_SUCCESS)error stop "delete_blocks_MPI: MPI_Comm_free"
     enddo
+    deallocate(send_counts,send_offset,recv_counts,recv_offset)
+    if(allocated(send_d))deallocate(send_d,recv_d)
+    if(allocated(send_c))deallocate(send_c,recv_c)
     deallocate(left,right,offset,mpiNactive,mpiBlockComm)
     deallocate(mpiDimLeft,mpiDimRight,mpiDim,mpiDimT,mpiOffset)
     mpiVecDim = 0
     parent = MPI_COMM_NULL
   end subroutine delete_blocks_MPI
+
+  subroutine reserve_transpose_MPI(n,is_complex)
+    integer,intent(in) :: n
+    logical,intent(in) :: is_complex
+    !
+    if(parent==MPI_COMM_NULL.or.n<0)error stop "reserve_transpose_MPI: invalid layout or size"
+    if(is_complex)then
+       if(allocated(send_c))then
+          if(size(send_c)>=n)return
+          deallocate(send_c,recv_c)
+       endif
+       allocate(send_c(max(1,n)),recv_c(max(1,n)))
+    else
+       if(allocated(send_d))then
+          if(size(send_d)>=n)return
+          deallocate(send_d,recv_d)
+       endif
+       allocate(send_d(max(1,n)),recv_d(max(1,n)))
+    endif
+  end subroutine reserve_transpose_MPI
+
+  subroutine check_block_MPI(q,dl,dr)
+    integer,intent(in) :: q,dl,dr
+    !
+    if(.not.allocated(left))error stop "check_block_MPI: missing layout"
+    if(q<1.or.q>size(left))error stop "check_block_MPI: invalid block"
+    if(dl/=left(q).or.dr/=right(q))error stop "check_block_MPI: inconsistent dimensions"
+  end subroutine check_block_MPI
 
   subroutine check_vectors(ng,nl)
     integer,intent(in) :: ng,nl
@@ -130,17 +173,26 @@ contains
 
 #define SCALAR real(8)
 #define DATATYPE MPI_DOUBLE_PRECISION
+#define sendbuf send_d
+#define recvbuf recv_d
+#define IS_COMPLEX .false.
 #define TRANSPOSE_PROC transpose_d
 #define SCATTER_PROC scatter_d
 #define GATHER_PROC gather_d
 #include "blocks_mpi_impl.f90"
 #undef SCALAR
 #undef DATATYPE
+#undef sendbuf
+#undef recvbuf
+#undef IS_COMPLEX
 #undef TRANSPOSE_PROC
 #undef SCATTER_PROC
 #undef GATHER_PROC
 #define SCALAR complex(8)
 #define DATATYPE MPI_DOUBLE_COMPLEX
+#define sendbuf send_c
+#define recvbuf recv_c
+#define IS_COMPLEX .true.
 #define TRANSPOSE_PROC transpose_c
 #define SCATTER_PROC scatter_c
 #define GATHER_PROC gather_c
