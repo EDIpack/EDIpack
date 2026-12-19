@@ -39,6 +39,8 @@ contains
     ! Check the geometry and determine the indivisible group size.
     if(Norb<1)error stop "get_cut: Norb must be positive"
     if(Ns<Norb)error stop "get_cut: Ns must be at least Norb"
+    !
+    !Get the mid point of the entanglement cut
     select case(bath_type)
     case("normal","hybrid")
        width = 1
@@ -59,9 +61,16 @@ contains
     case default
        error stop "get_cut: invalid cut"
     end select
+    !
+    !Get R levels
     Nright = Ns-Nleft
+    !
   end subroutine get_cut
-  !
+  
+
+
+
+
   subroutine get_cut_bath_stride(Stride,Nleft,Nright,StrideLeft,StrideRight)
     integer, intent(in)  :: Stride(:,:),Nleft,Nright
     integer, intent(out) :: StrideLeft(:,:),StrideRight(:,:)
@@ -83,5 +92,8 @@ contains
        StrideRight = Stride-Nleft
     end where
   end subroutine get_cut_bath_stride
-  !
+  
+
+
+  
 END MODULE ED_CUT

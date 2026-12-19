@@ -33,3 +33,50 @@ We also provide a quick test of the `EDIpack2ineq` functionalities for a two imp
 
 ###Remark
 The are currently no tests with phonons
+
+### SUPERC MPI comparison
+
+Run from the repository root with OpenMPI and the same MPI build of
+[SciFortran](https://github.com/SciFortran/SciFortran) for both binaries
+(local checkout `$HOME/projects_src/scifor`). The commands below use
+Accelerate on macOS. Adjust the final numerical libraries on other hosts.
+
+```bash
+set -eo pipefail
+work=$(mktemp -d)
+for rev in master HEAD; do
+    mkdir "$work/$rev"
+    git rev-parse "$rev" > "$work/$rev.sha"
+    git archive "$rev" | tar -x -C "$work/$rev"
+    b="$work/$rev-build"
+    cmake -S "$work/$rev" -B "$b" -DUSE_MPI=ON -DWITH_INEQ=OFF \
+        -DCMAKE_Fortran_COMPILER="$(command -v mpif90)"
+    cmake --build "$b" --target edipack -j6
+    mpif90 -O2 -cpp -D_MPI -ffree-line-length-none -J"$b" \
+        -I"$b/include/edipack" $(pkg-config --cflags scifor) \
+        test/src/COMMON.f90 test/src/compare_superc.f90 "$b/libedipack.a" \
+        -L"$(pkg-config --variable=libdir scifor)" -lscifor \
+        -framework Accelerate -o "$work/$rev.x"
+done
+python3 test/compare_superc.py "$work/master.x" "$work/HEAD.x" \
+    "$work/small" --ranks 1 2 4 --repeat 3
+python3 test/compare_superc.py "$work/master.x" "$work/HEAD.x" \
+    "$work/large" --extended --ranks 2
+```
+
+Each solve starts in a fresh directory using the two-orbital SUPERC
+inputs, stored Hamiltonian, 128 frequencies per axis and a dense
+threshold of 32. The extended run uses four hybrid sites or three
+bath entries for the other geometries to exercise distinct cuts.
+
+Compare each cut with master at the same rank count and repetition.
+Inspect errors.dat for absolute maxima and relative Euclidean norms
+(NA for zero reference norm). The sector comparison uses the levels
+printed by the solver. G, F, Sigma and SigmaA include all orbital
+entries at positive Matsubara frequencies. The script checks matching
+indices, finite values and identical baths. Numerical differences are
+reported without a universal pass threshold.
+
+timing.dat reports the median of the maximum rank time in ed_solve,
+including Green functions and observables. Initialization, getters and
+MPI startup are excluded. Small local runs mainly probe overhead.

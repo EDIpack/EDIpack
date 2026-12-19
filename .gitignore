@@ -1,5 +1,4 @@
-../../test/DEBUG_DIRECT_HxV
-.archive/
+.archive
 .DS_Store
 *.gcda
 *.gcno
