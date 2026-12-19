@@ -3,6 +3,7 @@ MODULE ED_OPERATORS
   USE SF_CONSTANTS, only: zero,one
   USE ED_AUX_FUNX, only: c,cdg,binary_search
   USE ED_SPARSE_MATRIX, only: sp_insert_element
+  USE ED_VARS_GLOBAL, only: sector_map
   USE ED_BLOCKS, only: block,get_block_index
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_init_matrix,sp_delete_matrix,sp_hconjg_matrix
   implicit none
@@ -39,9 +40,27 @@ MODULE ED_OPERATORS
   ! Left creates at site after applying source parity (+1 or -1).
   ! Right sums coeff(k)*c(Stride(k)+shift), skipping zero strides.
   ! Supply matching stride and coefficient vectors. Missing kets stop.
+  !
+  ! For normal pass MapI and MapF as the two sector_map arrays
+  ! Left or Right from the source and target blocks. Up (1) runs
+  ! fastest, Dw (2) includes the sign from all occupied Up modes.
+  ! Op has one row per target state and one column per source state.
+  ! Left takes (Op,MapI,MapF,site,ispin,parity), with parity from
+  ! get_block_parity of the source Qleft. Right takes ispin instead
+  ! of shift. Site and nonzero strides are one-based within spin
+  ! ispin (1 Up, 2 Dw) on the corresponding side. No MPI calls.
+  ! Invalid spin, parity, map shapes or CSR dimensions stop.
+  interface build_left_creation
+     module procedure build_left_creation_single
+     module procedure build_left_creation_normal
+  end interface
+  interface build_right_bath
+     module procedure build_right_bath_single
+     module procedure build_right_bath_normal
+  end interface
   public :: build_left_creation,build_right_bath
 contains
-  subroutine build_left_creation(Op,MapI,MapF,site,parity)
+  subroutine build_left_creation_single(Op,MapI,MapF,site,parity)
     type(sparse_matrix_csr),intent(inout) :: Op
     integer,intent(in)                    :: MapI(:),MapF(:),site,parity
     integer                               :: i,j,m
@@ -55,9 +74,9 @@ contains
        if(j==0)error stop "build_left_creation: missing target state"
        call sp_insert_element(Op,one*parity*sg,j,i)
     enddo
-  end subroutine build_left_creation
+  end subroutine build_left_creation_single
 
-  subroutine build_right_bath(Op,MapI,MapF,shift,Stride,coeff)
+  subroutine build_right_bath_single(Op,MapI,MapF,shift,Stride,coeff)
     type(sparse_matrix_csr),intent(inout) :: Op
     integer,intent(in)                    :: MapI(:),MapF(:),shift,Stride(:)
     complex(8),intent(in)                 :: coeff(:)
@@ -77,7 +96,99 @@ contains
           call sp_insert_element(Op,coeff(kp)*sg,j,i)
        enddo
     enddo
-  end subroutine build_right_bath
+  end subroutine build_right_bath_single
+  !
+  subroutine build_left_creation_normal(Op,MapI,MapF,site,ispin,parity)
+    type(sparse_matrix_csr),intent(inout) :: Op
+    type(sector_map),intent(in)           :: MapI(:),MapF(:)
+    integer,intent(in)                    :: site,ispin,parity
+    !
+    ! Apply the full source parity before local creation.
+    if(abs(parity)/=1)error stop "build_left_creation_normal: invalid parity"
+    if(site<1.or.site>=bit_size(0))error stop "build_left_creation_normal: invalid site"
+    call check_normal_pair(Op,MapI,MapF,ispin)
+    !
+    call insert_normal_factor(Op,MapI,MapF,ispin,site,one*parity,.true.)
+  end subroutine build_left_creation_normal
+  !
+  subroutine build_right_bath_normal(Op,MapI,MapF,ispin,Stride,coeff)
+    type(sparse_matrix_csr),intent(inout) :: Op
+    type(sector_map),intent(in)           :: MapI(:),MapF(:)
+    integer,intent(in)                    :: ispin,Stride(:)
+    complex(8),intent(in)                 :: coeff(:)
+    integer                               :: kp
+    !
+    ! Strides already refer to the right side within one spin.
+    if(size(coeff)/=size(Stride))error stop "build_right_bath_normal: invalid coeff size"
+    if(any(Stride<0.or.Stride>=bit_size(0)))error stop "build_right_bath_normal: invalid Stride"
+    call check_normal_pair(Op,MapI,MapF,ispin)
+    !
+    do kp=1,size(Stride)
+       if(Stride(kp)==0.or.coeff(kp)==zero)cycle
+       call insert_normal_factor(Op,MapI,MapF,ispin,Stride(kp),coeff(kp),.false.)
+    enddo
+  end subroutine build_right_bath_normal
+  !
+  subroutine check_normal_pair(Op,MapI,MapF,ispin)
+    type(sparse_matrix_csr),intent(in) :: Op
+    type(sector_map),intent(in)        :: MapI(:),MapF(:)
+    integer,intent(in)                 :: ispin
+    integer                            :: s
+    !
+    if(ispin<1.or.ispin>2)error stop "check_normal_pair: invalid ispin"
+    if(size(MapI)/=2.or.size(MapF)/=2)error stop "check_normal_pair: expected Up and Dw"
+    do s=1,2
+       if(.not.allocated(MapI(s)%map).or..not.allocated(MapF(s)%map))error stop "check_normal_pair: missing map"
+       if(min(size(MapI(s)%map),size(MapF(s)%map))<1)error stop "check_normal_pair: empty map"
+    enddo
+    if(.not.Op%status)error stop "check_normal_pair: uninitialized Op"
+    if(Op%Ncol/=size(MapI(1)%map)*size(MapI(2)%map))error stop "check_normal_pair: invalid Ncol"
+    if(Op%Nrow/=size(MapF(1)%map)*size(MapF(2)%map))error stop "check_normal_pair: invalid Nrow"
+    !
+    ! The opposite spin retains its local index.
+    s = 3-ispin
+    if(size(MapI(s)%map)/=size(MapF(s)%map))error stop "check_normal_pair: opposite spin dimension"
+    if(any(MapI(s)%map/=MapF(s)%map))error stop "check_normal_pair: opposite spin states"
+  end subroutine check_normal_pair
+  !
+  subroutine insert_normal_factor(Op,MapI,MapF,ispin,site,coeff,create)
+    type(sparse_matrix_csr),intent(inout) :: Op
+    type(sector_map),intent(in)           :: MapI(:),MapF(:)
+    integer,intent(in)                    :: ispin,site
+    complex(8),intent(in)                 :: coeff
+    logical,intent(in)                    :: create
+    integer                               :: i,j,m,k,dupI,dupF,parity
+    real(8)                               :: sg
+    !
+    ! Dw crosses all Up modes. Their number is fixed in this block.
+    dupI = size(MapI(1)%map)
+    dupF = size(MapF(1)%map)
+    parity = 1
+    if(ispin==2)parity = (-1)**popcnt(MapI(1)%map(1))
+    !
+    ! Search once per active-spin ket, then replicate over the other spin.
+    do i=1,size(MapI(ispin)%map)
+       m = MapI(ispin)%map(i)
+       if(btest(m,site-1).eqv.create)cycle
+       if(create)then
+          call cdg(site,MapI(ispin)%map(i),m,sg)
+       else
+          call c(site,MapI(ispin)%map(i),m,sg)
+       endif
+       j = binary_search(MapF(ispin)%map,m)
+       if(j==0)error stop "insert_normal_factor: missing target state"
+       !
+       if(ispin==1)then
+          do k=0,size(MapI(2)%map)-1
+             call sp_insert_element(Op,coeff*sg,j+k*dupF,i+k*dupI)
+          enddo
+       else
+          do k=1,dupI
+             call sp_insert_element(Op,coeff*sg*parity,k+(j-1)*dupF,k+(i-1)*dupI)
+          enddo
+       endif
+    enddo
+  end subroutine insert_normal_factor
   !
   subroutine init_operators(blocks,Norb,ed_mode)
     type(block),dimension(:),intent(in) :: blocks

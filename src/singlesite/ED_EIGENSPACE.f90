@@ -51,8 +51,8 @@ module ED_EIGENSPACE
      module procedure :: es_insert_state_c
   end interface es_insert_state
 
-  ! Optional complex layout(2) stores [Nleft,active ranks] for MPI
-  ! SUPERC and fixed-N NONSU2 vectors. Inactive ranks store empty
+  ! Optional layout(2) stores [Nleft,active ranks] for MPI
+  ! electronic block vectors. Inactive ranks store empty
   ! chunks. Recovery on the master uses the saved cut and rank count
   ! after sector teardown. Omit or pass zeros for Fock chunks.
   interface es_add_state
@@ -255,7 +255,8 @@ contains        !some routine to perform simple operation on the lists
   !+------------------------------------------------------------------+
   !PURPOSE  : insert a state into the list using ener,vector,sector
   !+------------------------------------------------------------------+
-  subroutine es_add_state_d(espace,e,vec,sector,twin,size,verbose)
+  subroutine es_add_state_d(espace,e,vec,sector,twin,size,verbose,layout)
+    integer,intent(in),optional       :: layout(2)
     type(sparse_espace),intent(inout) :: espace
     real(8),intent(in)                :: e        !The eigenenergy of the state to be added
     real(8),dimension(:),intent(in)   :: vec      !The eigenvector of the state to be added
@@ -272,16 +273,16 @@ contains        !some routine to perform simple operation on the lists
     verb_=.false.;if(present(verbose))verb_=verbose
     if(present(size))then !if present size add respecting the size constraint.
        if(espace%size<size)then
-          call es_insert_state_d(espace,e,vec,sector,twin_)
+          call es_insert_state_d(espace,e,vec,sector,twin_,layout)
        else
           if(e < es_return_energy(espace))then
              if(verb_)print*,"found a new state:"
              call es_pop_state(espace)
-             call es_insert_state_d(espace,e,vec,sector,twin_)
+             call es_insert_state_d(espace,e,vec,sector,twin_,layout)
           endif
        endif
     else                      !else add normally
-       call es_insert_state_d(espace,e,vec,sector,twin_)
+       call es_insert_state_d(espace,e,vec,sector,twin_,layout)
     endif
   end subroutine es_add_state_d
 
@@ -325,7 +326,8 @@ contains        !some routine to perform simple operation on the lists
   !+------------------------------------------------------------------+
   !PURPOSE  : insert a state into the list using ener,vector,sector
   !+------------------------------------------------------------------+
-  subroutine es_insert_state_d(space,e,vec,sector,twin)
+  subroutine es_insert_state_d(space,e,vec,sector,twin,layout)
+    integer,intent(in),optional       :: layout(2)
     type(sparse_espace),intent(inout) :: space 
     real(8),intent(in)                :: e      !The eigenenergy of the state to be added
     real(8),dimension(:),intent(in)   :: vec    !The eigenvector of the state to be added
@@ -347,6 +349,7 @@ contains        !some routine to perform simple operation on the lists
     if(e < space%emin)space%emin=e
     allocate(p%next%dvec(size(vec)))
     p%next%dvec = vec
+    if(present(layout))p%next%layout = layout
     p%next%itwin=.false.
     p%next%sector=sector
     space%size = space%size+1
@@ -779,6 +782,7 @@ contains        !some routine to perform simple operation on the lists
        endif
        Vector = 0d0
        call gather_vector_MPI(MpiComm,c%dvec,Vector)
+       if(MpiMaster.and.c%layout(2)>0)call restore_block_state(c%sector,c%layout,Vector)
     else
        !
        if(MpiMaster)then
@@ -790,6 +794,7 @@ contains        !some routine to perform simple operation on the lists
        endif
        Vtmp = 0d0
        call gather_vector_MPI(MpiComm,c%twin%dvec,Vtmp)
+       if(MpiMaster.and.c%twin%layout(2)>0)call restore_block_state(c%twin%sector,c%twin%layout,Vtmp)
        if(MpiMaster)then
           allocate(Vector(Ndim))
           forall(i=1:Dim)Vector(i) = Vtmp(Order(i))

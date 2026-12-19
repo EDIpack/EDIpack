@@ -929,10 +929,13 @@ contains
 #endif
 #ifdef _MPI
     if(MpiStatus)then
+       call Bcast_MPI(MpiComm,ed_Epot)
        call Bcast_MPI(MpiComm,ed_Eknot)
        call Bcast_MPI(MpiComm,ed_Ehartree)
        call Bcast_MPI(MpiComm,ed_Dust)
        call Bcast_MPI(MpiComm,ed_Dund)
+       call Bcast_MPI(MpiComm,ed_Dse)
+       call Bcast_MPI(MpiComm,ed_Dph)
        call Bcast_MPI(MpiComm,ed_Eeph)
        call Bcast_MPI(MpiComm,ed_Eph)
     endif

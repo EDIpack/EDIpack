@@ -55,9 +55,12 @@ MODULE ED_BLOCKS_MPI
   ! dmin,dmax are extrema at that size, both zero for no feasible group.
   public :: plan_blocks_MPI
   ! Root only, after gathering native rank chunks with gather_vector_MPI.
-  ! Recover one complex Fock vector in place from saved [Nleft,active].
+  ! Recover one real or complex Fock vector in place from saved [Nleft,active].
   ! Independent of the current sector communicator and input cut.
   public :: restore_block_state
+  interface restore_block_state
+     module procedure restore_state_d,restore_state_c
+  end interface
   ! Collective signed conversions on the active sector communicator.
   ! Root owns perm and the full Fock vector. Others pass empty arrays.
   ! Local vectors have mpiVecDim entries. Invalid sizes stop.
@@ -99,44 +102,6 @@ contains
     dmin = sum(blocks%DimLeft*(blocks%DimRight/active))
     dmax = sum(blocks%DimLeft*(1+(blocks%DimRight-1)/active))
   end subroutine plan_blocks_MPI
-
-  subroutine restore_block_state(isector,layout,v)
-    USE ED_BLOCKS, only: build_blocks,build_block_permutation,delete_blocks
-    USE ED_VARS_GLOBAL, only: sector,Ns
-    USE ED_SECTOR, only: build_sector,delete_sector
-    integer,intent(in)       :: isector,layout(2)
-    complex(8),intent(inout) :: v(:)
-    type(block),allocatable  :: blocks(:)
-    type(sector)             :: basis
-    integer,allocatable      :: perm(:)
-    complex(8),allocatable   :: packed(:)
-    integer                  :: nl,np,p,q,l,r,n,first,pos
-    !
-    nl = layout(1)
-    np = layout(2)
-    if(np<1)error stop "restore_block_state: invalid active group"
-    call build_sector(isector,basis)
-    if(size(v)/=basis%DimEl)error stop "restore_block_state: vector size"
-    call build_blocks(isector,nl,Ns-nl,blocks)
-    call build_block_permutation(basis,blocks,nl,Ns-nl,perm)
-    call delete_sector(basis)
-    !
-    ! Undo rank concatenation before applying the signed permutation.
-    allocate(packed(size(v)))
-    pos = 0
-    do p=0,np-1
-       do q=1,size(blocks)
-          l = blocks(q)%DimLeft
-          r = blocks(q)%DimRight
-          n = l*(r/np+merge(1,0,p<mod(r,np)))
-          first = blocks(q)%Offset+l*(p*(r/np)+min(p,mod(r,np)))+1
-          packed(first:first+n-1) = v(pos+1:pos+n)
-          pos = pos+n
-       enddo
-    enddo
-    call blocks_to_fock(perm,packed,v)
-    call delete_blocks(blocks)
-  end subroutine restore_block_state
 
   integer function extent(n,p)
     integer,intent(in) :: n,p
@@ -258,6 +223,7 @@ contains
     enddo
   end subroutine partition
 
+#define RESTORE_STATE restore_state_d
 #define SCALAR real(8)
 #define DATATYPE MPI_DOUBLE_PRECISION
 #define sendbuf send_d
@@ -279,6 +245,8 @@ contains
 #undef GATHER_FOCK
 #undef SCATTER_PROC
 #undef GATHER_PROC
+#undef RESTORE_STATE
+#define RESTORE_STATE restore_state_c
 #define SCALAR complex(8)
 #define DATATYPE MPI_DOUBLE_COMPLEX
 #define sendbuf send_c

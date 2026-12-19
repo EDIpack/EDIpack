@@ -15,6 +15,8 @@ MODULE ED_RDM_NORMAL
   implicit none
   private
   !
+  ! Recover each state in Fock order before tracing all bath levels.
+  ! Return the replicated impurity matrix in Up-fast order.
   public                           :: imp_rdm_normal
   
   real(8)                          :: Egs ! Ground-state energy
@@ -216,6 +218,9 @@ contains
        if(allocated(v_state))deallocate(v_state)
        !
     enddo
+#ifdef _MPI
+    if(MpiStatus)call Bcast_MPI(MpiComm,impurity_density_matrix)
+#endif
     !Useful prints to test:
     if(MPIMASTER .and. ed_verbose>2)then
        if(Norb==1)then

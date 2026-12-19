@@ -1,3 +1,41 @@
+  subroutine RESTORE_STATE(isector,layout,v)
+    USE ED_BLOCKS, only: build_blocks,build_block_permutation,delete_blocks
+    USE ED_VARS_GLOBAL, only: sector,Ns
+    USE ED_SECTOR, only: build_sector,delete_sector
+    integer,intent(in)       :: isector,layout(2)
+    SCALAR,intent(inout) :: v(:)
+    type(block),allocatable  :: blocks(:)
+    type(sector)             :: basis
+    integer,allocatable      :: perm(:)
+    SCALAR,allocatable   :: packed(:)
+    integer                  :: nl,np,p,q,l,r,n,first,pos
+    !
+    nl = layout(1)
+    np = layout(2)
+    if(np<1)error stop "restore_block_state: invalid active group"
+    call build_sector(isector,basis)
+    if(size(v)/=basis%DimEl)error stop "restore_block_state: vector size"
+    call build_blocks(isector,nl,Ns-nl,blocks)
+    call build_block_permutation(basis,blocks,nl,Ns-nl,perm)
+    call delete_sector(basis)
+    !
+    ! Undo rank concatenation before applying the signed permutation.
+    allocate(packed(size(v)))
+    pos = 0
+    do p=0,np-1
+       do q=1,size(blocks)
+          l = blocks(q)%DimLeft
+          r = blocks(q)%DimRight
+          n = l*(r/np+merge(1,0,p<mod(r,np)))
+          first = blocks(q)%Offset+l*(p*(r/np)+min(p,mod(r,np)))+1
+          packed(first:first+n-1) = v(pos+1:pos+n)
+          pos = pos+n
+       enddo
+    enddo
+    call blocks_to_fock(perm,packed,v)
+    call delete_blocks(blocks)
+  end subroutine RESTORE_STATE
+
   subroutine SCATTER_FOCK(perm,global,local)
     integer,intent(in) :: perm(:)
     SCALAR,intent(in)  :: global(:)
