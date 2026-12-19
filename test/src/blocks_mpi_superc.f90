@@ -1,13 +1,15 @@
 program blocks_mpi_superc
   USE MPI
-  USE ED_BLOCKS_MPI
   USE ED_INPUT_VARS,  only: ed_mode,Nph,Norb,Nbath,lanc_ngfiter
   USE ED_VARS_GLOBAL, only: Ns,getSz,getDim,sector,getSector,DimPh,Ns_Ud
   USE ED_SECTOR, only: build_sector,delete_sector,twin_sector_order
   USE ED_EIGENSPACE, only: sparse_espace,es_init_espace,es_add_state,es_return_cvector,es_delete_espace
   USE ED_SETUP,       only: get_superc_sector_dimension
-  USE ED_CUT
+  USE ED_AUX_FUNX, only: get_cut
+  USE ED_INPUT_VARS, only: bath_type,ed_mpi_cut
   USE ED_BLOCKS
+  USE ED_MPI, only: vector_transpose_MPI
+  USE ED_VARS_GLOBAL, only: mpiBlockParent
   implicit none
   character(len=8),parameter :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
   character(len=8),parameter :: cuts(*)=[character(8)::"imp_bath","balanced"]
@@ -38,7 +40,9 @@ program blocks_mpi_superc
            getSector(getSz(isector),1) = isector
            getDim(isector) = get_superc_sector_dimension(getSz(isector))
            do ic=1,size(cuts)
-              call get_cut(Ns,Norb,baths(ib),cuts(ic),nl,nr)
+              bath_type  = baths(ib)
+              ed_mpi_cut = cuts(ic)
+              call get_cut(nl,nr)
               call build_blocks(isector,nl,nr,blocks)
               call init_blocks_MPI(blocks,comm)
               call check_layout()
@@ -168,8 +172,8 @@ contains
              b(i,j) = w(pos)
           enddo
        enddo
-       call vector_transpose_MPI(l,y,a,r,x,t,mpiBlockComm(k))
-       call vector_transpose_MPI(l,y,b,r,x,u,mpiBlockComm(k))
+       call vector_transpose_MPI(mpiBlockComm(k),l,r,a,t,mpiBlockParent)
+       call vector_transpose_MPI(mpiBlockComm(k),l,r,b,u,mpiBlockParent)
        start = sum([( (l+np-1-p)/np,p=0,rank-1 )])
        do j=1,x
           do i=1,r
@@ -177,8 +181,8 @@ contains
              if(t(i,j)/=idx.or.u(i,j)/=cmplx(idx,-2*idx,8))error stop "transpose"
           enddo
        enddo
-       call vector_transpose_MPI(r,x,t,l,y,a,mpiBlockComm(k))
-       call vector_transpose_MPI(r,x,u,l,y,b,mpiBlockComm(k))
+       call vector_transpose_MPI(mpiBlockComm(k),r,l,t,a,mpiBlockParent)
+       call vector_transpose_MPI(mpiBlockComm(k),r,l,u,b,mpiBlockParent)
        if(any(reshape(a,[l*y])/=v(pos-l*y+1:pos)))error stop "inverse real"
        if(any(reshape(b,[l*y])/=w(pos-l*y+1:pos)))error stop "inverse complex"
        deallocate(a,b,t,u)
@@ -215,7 +219,7 @@ contains
           c(i,j) = cmplx(i,col+j,8)
        enddo
     enddo
-    call vector_transpose_MPI(l,y,c,r,x,ct,mpiBlockComm(group))
+    call vector_transpose_MPI(mpiBlockComm(group),l,r,c,ct,mpiBlockParent)
     do j=1,x
        do i=1,r
           if(ct(i,j)/=cmplx(row+j,i,8))error stop "mixed transpose"

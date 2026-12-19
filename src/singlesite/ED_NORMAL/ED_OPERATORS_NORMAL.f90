@@ -4,10 +4,9 @@ MODULE ED_OPERATORS_NORMAL
   USE ED_INPUT_VARS,    only: bath_type,Nbath,ed_mode,ed_total_ud,Nph,Norb,Nspin,xmu,hfmode,exc_field
   USE ED_VARS_GLOBAL,   only: sector_map,dmft_bath,Ns,getBathStride,impHloc,mfHloc,spin_field,coulomb_sundry,&
                               Uloc_internal,Ust_internal,Jh_internal,Jx_internal,Jp_internal
-  USE ED_AUX_FUNX,      only: c,cdg,binary_search
+  USE ED_AUX_FUNX,      only: c,cdg,binary_search,get_cut_bath_stride
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_insert_element
   USE ED_BATH_REPLICA,  only: Hb,build_Hreplica,build_Hgeneral
-  USE ED_CUT,           only: get_cut_bath_stride
   USE ED_BLOCKS,        only: block
   USE ED_OPERATORS,     only: init_local_operators,Hleft,Hright,Nso,Target
   USE ED_OPERATORS,     only: A,B,init_operator_pair,get_block_parity,build_operator_adjoints,&

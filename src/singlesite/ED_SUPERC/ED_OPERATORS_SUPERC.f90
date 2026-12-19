@@ -3,10 +3,9 @@ MODULE ED_OPERATORS_SUPERC
   USE ED_INPUT_VARS,    only: bath_type,Nbath,ed_mode,Nph,Norb,Nspin,xmu,hfmode,pair_field
   USE ED_VARS_GLOBAL,   only: Nnambu,dmft_bath,Ns,impHloc,mfHloc,impHloc_anomalous,coulomb_sundry,&
                               Uloc_internal,Ust_internal,Jh_internal,Jx_internal,Jp_internal
-  USE ED_AUX_FUNX,      only: bdecomp,c,cdg,binary_search
+  USE ED_AUX_FUNX,      only: bdecomp,c,cdg,binary_search,get_cut_bath_stride
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_insert_element
   USE ED_BATH_REPLICA,  only: Hb,build_Hreplica,build_Hgeneral
-  USE ED_CUT,           only: get_cut_bath_stride
   USE ED_VARS_GLOBAL,   only: getBathStride
   USE ED_BLOCKS,        only: block
   USE ED_OPERATORS,     only: init_local_operators,Hleft,Hright,A,B,Nso,Target,&

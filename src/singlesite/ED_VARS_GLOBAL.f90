@@ -12,8 +12,12 @@ MODULE ED_VARS_GLOBAL
 #ifdef _MPI
   USE MPI
   USE SF_MPI
+  USE ED_MPI, only: fock_distribution
 #endif
   implicit none
+  !
+  ! Internal representations selected once when building a sector.
+  integer,parameter :: HXV_DIRECT=1,HXV_STORED=2,HXV_FACTORIZED=3
 
 !======================!
 !        TYPES         !
@@ -297,6 +301,16 @@ MODULE ED_VARS_GLOBAL
   !This is the internal Mpi Communicator and variables.
   !=========================================================
 #ifdef _MPI
+  type(fock_distribution)                            :: MpiFock
+  ! Electronic block layout, set and released by ED_BLOCKS.
+  ! mpiBlockParent is borrowed. The active communicators can be
+  ! smaller than the parent used to distribute the columns.
+  integer                                            :: mpiBlockParent=MPI_COMM_NULL
+  integer                                            :: mpiVecDim=0
+  integer,allocatable,dimension(:)                   :: mpiDimLeft,mpiDimRight
+  integer,allocatable,dimension(:)                   :: mpiDim,mpiDimT,mpiOffset
+  integer,allocatable,dimension(:)                   :: mpiNactive,mpiBlockComm
+  !
   integer                                            :: MpiComm_Global=MPI_COMM_NULL
   integer                                            :: MpiComm=MPI_COMM_NULL
   integer                                            :: MpiGroup_Global=MPI_GROUP_NULL

@@ -13,10 +13,13 @@ MODULE ED_HAMILTONIAN_SUPERC_STORED_HxV
 
   !>Sparse Mat-Vec product using stored sparse matrix 
   public  :: spMatVec_superc_main
-
-
-
-
+#ifdef _MPI
+  ! Electronic Fock rows MpiIstart:MpiIend on MpiComm, in rank order.
+  ! v and Hv contain Nloc local coefficients. Requires the matching
+  ! Fock sector and, for stored products, the distributed CSR rows.
+  ! This entry point does not accept a factorized block layout.
+  public :: spMatVec_MPI_superc_main
+#endif
 
 contains
 
@@ -254,6 +257,34 @@ contains
   !PURPOSE: Perform the matrix-vector product H*v used in the
   ! - serial cmplx(H)*cmplx(V)
   !+------------------------------------------------------------------+
+#ifdef _MPI
+  subroutine spMatVec_MPI_superc_main(Nloc,v,Hv)
+    USE ED_MPI, only: collect_fock_MPI
+    integer                :: Nloc
+    complex(8)             :: v(Nloc),Hv(Nloc)
+    integer                :: ir,p
+    !
+    if(.not.Hsector%status.or.DimPh/=1)error stop "spMatVec_MPI_superc_main: invalid sector"
+    if(Nloc/=MpiIend-MpiIstart+1.or.MpiIshift/=MpiIstart-1)&
+         error stop "spMatVec_MPI_superc_main: invalid local range"
+    if(.not.associated(spH0%loc).or.spH0%Nrow/=Nloc)error stop "stored MPI: wrong CSR layout"
+    !
+    call collect_fock_MPI(MpiFock,v)
+    Hv = zero
+    do ir=1,Nloc
+       associate(local=>spH0%loc(ir),remote=>spH0%row(ir))
+         do p=1,local%Size
+            Hv(ir) = Hv(ir)+local%cvals(p)*MpiFock%cvec(local%cols(p))
+         enddo
+         do p=1,remote%Size
+            Hv(ir) = Hv(ir)+remote%cvals(p)*MpiFock%cvec(remote%cols(p))
+         enddo
+       end associate
+    enddo
+  end subroutine spMatVec_MPI_superc_main
+#endif
+
+
   subroutine spMatVec_superc_main(Nloc,v,Hv)
     !
     ! Serial version of the matrix-vector product :math:`\vec{w}=H\times\vec{v}` used in Arpack/Lanczos algorithm.

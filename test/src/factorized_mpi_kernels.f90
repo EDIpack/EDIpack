@@ -1,7 +1,7 @@
 program factorized_mpi_kernels
   USE MPI
-  USE ED_BLOCKS, only: block
-  USE ED_BLOCKS_MPI
+  USE ED_BLOCKS, only: block,mpiVecDim,init_blocks_MPI,delete_blocks_MPI,&
+       scatter_blocks_MPI,gather_blocks_MPI
   USE ED_FACTORIZED_HxV
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_init_matrix,sp_insert_element,sp_delete_matrix
   implicit none

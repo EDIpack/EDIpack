@@ -5,12 +5,9 @@ MODULE ED_HAMILTONIAN_SUPERC
   USE ED_HAMILTONIAN_SUPERC_DIRECT_HxV
   !
 #ifdef _MPI
-  USE ED_CUT, only: get_cut
-  USE ED_BLOCKS, only: block,build_blocks,delete_blocks,build_block_permutation
-  USE ED_BLOCKS_MPI, only: plan_blocks_MPI,init_blocks_MPI,delete_blocks_MPI,mpiVecDim,scatter_fock_MPI
-  USE ED_OPERATORS, only: init_operators,delete_operators
-  USE ED_OPERATORS_SUPERC, only: build_local_operators_superc,build_hybridization_operators_superc
-  USE ED_FACTORIZED_HxV, only: init_factorized_HxV_MPI,delete_factorized_HxV_MPI,spMatVec_factorized_MPI_c
+  USE ED_MPI_SUPERC, only: open_superc_MPI,close_superc_MPI
+  USE ED_BLOCKS, only: block,build_block_permutation,scatter_fock_MPI
+  USE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV
 #endif
   implicit none
   private
@@ -28,44 +25,9 @@ MODULE ED_HAMILTONIAN_SUPERC
   integer,protected,public :: superc_comm=MPI_COMM_NULL
   type(block),allocatable  :: blocks(:)
   integer                  :: nl,nr
-  logical                  :: own_comm=.false.
 #endif
 
 contains
-
-#ifdef _MPI
-  subroutine setup_sector_MPI(isector,required,layout)
-    integer,intent(in)  :: isector,required
-    integer,intent(out) :: layout(2)
-    integer             :: active,dmin,dmax,color,ierr
-    !
-    call get_cut(Ns,Norb,bath_type,ed_mpi_cut,nl,nr)
-    call build_blocks(isector,nl,nr,blocks)
-    call plan_blocks_MPI(blocks,MpiSize,required,active,dmin,dmax)
-    if(active==0)error stop "setup_sector_MPI: insufficient sector dimension"
-    layout = [nl,active]
-    mpiAllThreads = active==MpiSize
-    if(MpiMaster.and.ed_verbose>3)write(LOGfile,*) &
-         "SUPERC cut, active ranks, min/max local size ",ed_mpi_cut,active,dmin,dmax
-    !
-    superc_comm = MpiComm
-    own_comm = .not.mpiAllThreads
-    if(own_comm)then
-       color = merge(0,MPI_UNDEFINED,MpiRank<active)
-       call MPI_Comm_split(MpiComm,color,MpiRank,superc_comm,ierr)
-       if(ierr/=MPI_SUCCESS)error stop "setup_sector_MPI: MPI_Comm_split"
-    endif
-    nullify(spHtimesV_cc)
-    if(superc_comm==MPI_COMM_NULL)return
-    !
-    call init_blocks_MPI(blocks,superc_comm)
-    call init_operators(blocks,Norb,ed_mode)
-    call build_local_operators_superc(blocks,nl,nr)
-    call build_hybridization_operators_superc(blocks,nl,nr)
-    call init_factorized_HxV_MPI(blocks,is_complex=.true.)
-    spHtimesV_cc => spMatVec_factorized_MPI_c
-  end subroutine setup_sector_MPI
-#endif
 
   subroutine build_Hv_sector_superc(isector,Hmat,min_local,layout)
     ! Hmat requests the dense sector in Fock order. Otherwise use
@@ -74,7 +36,7 @@ contains
     ! layout returns [Nleft,active ranks] or zero for Fock vectors.
     integer,optional,intent(in)        :: min_local
     integer,optional,intent(out)       :: layout(2)
-    integer                            :: required,info(2)
+    integer                            :: method,required,info(2)
     integer                            :: isector !Index of the actual sector to be analyzed
     complex(8),dimension(:,:),optional :: Hmat    !Dense matrix to store the sector Hamiltonian is dim < :f:var:`lanc_dim_threshold`
     integer                            :: irank
@@ -88,11 +50,31 @@ contains
     !
     if(present(layout))layout = 0
     call build_sector(isector,Hsector)
+    !
+    ! Dense requests retain the original Fock basis.
+    method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
 #ifdef _MPI
-    if(MpiStatus.and..not.present(Hmat))then
+    ! Only sectors previously routed to blocks may change backend.
+    if(.not.present(Hmat).and.MpiStatus)then
        required = 1
        if(present(min_local))required = min_local
-       call setup_sector_MPI(isector,required,info)
+       select case(ed_hxv_method)
+       case("auto","factorized")
+          method = HXV_FACTORIZED
+       case("direct")
+          method = HXV_DIRECT
+       case("stored")
+          method = HXV_STORED
+       case default
+          error stop "build_Hv_sector_superc: invalid ed_hxv_method"
+       end select
+       if(method/=HXV_FACTORIZED)then
+          call open_superc_MPI(method,required,superc_comm)
+          return
+       endif
+       nullify(spHtimesV_cc)
+       call ed_buildH_factorized_superc(isector,blocks,nl,nr,superc_comm,required,info)
+       if(superc_comm/=MPI_COMM_NULL)spHtimesV_cc => factorizedMatVec_MPI_superc_main
        if(present(layout))layout = info
        return
     endif
@@ -144,13 +126,13 @@ contains
        return
     endif
     !
-    select case (ed_sparse_H)
-    case (.true.)
+    select case(method)
+    case(HXV_STORED)
        spHtimesV_cc => spMatVec_superc_main
        call ed_buildh_superc_main(isector)
        !
        !
-    case (.false.)
+    case(HXV_DIRECT)
 #ifdef _DEBUG
        if(ed_verbose>2)write(Logfile,"(A)")"DEBUG ed_build_Hv_sector SUPERC: direct H*v product, no further debug info..."
 #endif
@@ -175,24 +157,17 @@ contains
     if(ed_verbose>2)write(Logfile,"(A)")"DEBUG delete_Hv_sector_SUPERC: delete H*v info"
 #endif
     !
-    nullify(spHtimesV_cc)
     call delete_sector(Hsector)
     Dim    = 0
     DimEl  = 0
 #ifdef _MPI
+    if(MpiFock%parent/=MPI_COMM_NULL)then
+       call close_superc_MPI(superc_comm)
+       return
+    endif
     if(allocated(blocks))then
-       if(superc_comm/=MPI_COMM_NULL)then
-          call delete_factorized_HxV_MPI()
-          call delete_operators()
-          call delete_blocks_MPI()
-          if(own_comm)then
-             call MPI_Comm_free(superc_comm,ierr)
-             if(ierr/=MPI_SUCCESS)error stop "delete_Hv_sector_superc: MPI_Comm_free"
-          endif
-       endif
-       call delete_blocks(blocks)
-       own_comm = .false.
-       superc_comm = MPI_COMM_NULL
+       nullify(spHtimesV_cc)
+       call ed_deleteH_factorized_superc(blocks,superc_comm)
        return
     else if(MpiStatus)then
        call sp_delete_matrix(MpiComm,spH0)
@@ -243,6 +218,11 @@ contains
     integer :: Dim
     !
 #ifdef _MPI
+    if(MpiFock%parent/=MPI_COMM_NULL)then
+       if(Hsector%index/=isector)error stop "vecDim_Hv_sector_superc: wrong sector"
+       vecDim = MpiFock%nlocal
+       return
+    endif
     if(allocated(blocks))then
        if(Hsector%index/=isector)error stop "vecDim_Hv_sector_superc: wrong sector"
        vecDim = 0
@@ -305,7 +285,17 @@ contains
     !
     if(norm2/=0d0)then
 #ifdef _MPI
-       if(MpiStatus)then
+       if(MpiFock%parent/=MPI_COMM_NULL)then
+          if(superc_comm/=MPI_COMM_NULL)then
+             allocate(vvloc(MpiFock%nlocal))
+             call scatter_vector_MPI(superc_comm,vvinit,vvloc)
+             call sp_lanc_tridiag(superc_comm,spHtimesV_cc,vvloc,alanc,blanc)
+          endif
+          if(.not.mpiAllThreads)then
+             call bcast_MPI(MpiFock%parent,alanc)
+             call bcast_MPI(MpiFock%parent,blanc)
+          endif
+       else if(MpiStatus)then
           ! vvinit is in the target sector's Fock basis on rank zero.
           if(superc_comm/=MPI_COMM_NULL)then
              ng = 0

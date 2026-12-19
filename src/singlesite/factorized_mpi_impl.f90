@@ -100,9 +100,9 @@
     ! Transpose V or C. A rank with no input columns can receive rows.
     Ct(1:rq,1:nl) => work(1:rq*nl,2)
     if(local)then
-       call vector_transpose_MPI(lk,nr,src,rq,nl,Ct,mpiBlockComm(q))
+       call vector_transpose_MPI(mpiBlockComm(q),lk,rq,src,Ct,mpiBlockParent)
     else
-       call vector_transpose_MPI(lk,nr,C,rq,nl,Ct,mpiBlockComm(group))
+       call vector_transpose_MPI(mpiBlockComm(group),lk,rq,C,Ct,mpiBlockParent)
        nullify(C)
     endif
     !
@@ -121,7 +121,7 @@
     !
     ! Restore the destination layout and accumulate without conjugation.
     W(1:lk,1:mpiDimRight(k)) => work(1:lk*mpiDimRight(k),2)
-    call vector_transpose_MPI(rk,nl,Z,lk,mpiDimRight(k),W,mpiBlockComm(k))
+    call vector_transpose_MPI(mpiBlockComm(k),rk,lk,Z,W,mpiBlockParent)
     do j=1,mpiDimRight(k)
        base = mpiOffset(k)+(j-1)*lk
        Hv(base+1:base+lk) = Hv(base+1:base+lk)+W(:,j)

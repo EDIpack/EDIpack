@@ -6,7 +6,7 @@ module ED_EIGENSPACE
   USE ED_AUX_FUNX
   USE ED_SECTOR
 #ifdef _MPI
-  USE ED_BLOCKS_MPI, only: restore_block_state
+  USE ED_BLOCKS, only: restore_block_state
 #endif
   implicit none
   private

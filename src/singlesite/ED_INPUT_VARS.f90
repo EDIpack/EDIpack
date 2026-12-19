@@ -256,6 +256,9 @@ MODULE ED_INPUT_VARS
   !If :code:`T` then :f:var:`lanc_nstates_total` must be greater than 1.
   ! :Default ed_finite_temp:`F`
   !
+  ! Electronic MPI sectors eligible for factorization only. Keep the
+  ! existing spin/orbital paths and ED_SPARSE_H elsewhere.
+  character(len=16)    :: ed_hxv_method="auto"
   character(len=16)    :: ed_mpi_cut="balanced" ! MPI electronic cut
   !Flag to set the MPI entanglement cut mode
   ! * :code:`balanced` : cut is set at a position separating N_L=imp+bath1 and N_R=bath2 so that N_L ~ N_R
@@ -660,6 +663,8 @@ contains
     call parse_input_variable(ed_finite_temp,"ED_FINITE_TEMP",INPUTunit,default=.false.,comment="flag to select finite temperature method. note that if T then lanc_nstates_total must be > 1")
     call parse_input_variable(ed_sectors,"ED_SECTORS",INPUTunit,default=.false.,comment="flag to reduce sector scan for the spectrum to specific sectors +/- ed_sectors_shift.")
     call parse_input_variable(ed_sectors_shift,"ED_SECTORS_SHIFT",INPUTunit,1,comment="shift to ed_sectors")
+    call parse_input_variable(ed_hxv_method,"ED_HXV_METHOD",INPUTunit,default="auto",&
+         comment="Electronic MPI product in eligible sectors (auto, direct, stored, factorized)")
     call parse_input_variable(ed_mpi_cut,"ED_MPI_CUT",INPUTunit,default="balanced",comment="Electronic MPI bipartition: imp_bath or balanced")
     call parse_input_variable(ed_sparse_H,"ED_SPARSE_H",INPUTunit,default=.true.,comment="flag to select  storage of sparse matrix H (mem--, cpu++) if TRUE, or direct on-the-fly H*v product (mem++, cpu--) if FALSE ")
     !
@@ -776,6 +781,13 @@ contains
       case default ; STOP "ed_read_input: ed_mode "//trim(ed_mode)//" not valid"
     end select
     
+    ed_hxv_method = to_lower(trim(ed_hxv_method))
+    select case(ed_hxv_method)
+    case("auto","direct","stored","factorized")
+       continue
+    case default
+       error stop "ed_read_input: invalid ED_HXV_METHOD"
+    end select
     ed_mpi_cut = to_lower(trim(ed_mpi_cut))
     if(ed_mpi_cut/="imp_bath".and.ed_mpi_cut/="balanced")&
          error stop "ed_read_input: invalid ED_MPI_CUT"

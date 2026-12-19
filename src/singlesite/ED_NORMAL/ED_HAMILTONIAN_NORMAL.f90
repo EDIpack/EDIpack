@@ -7,12 +7,10 @@ MODULE ED_HAMILTONIAN_NORMAL
   USE ED_HAMILTONIAN_NORMAL_DIRECT_HxV
   !
 #ifdef _MPI
-  USE ED_CUT, only: get_cut
-  USE ED_BLOCKS, only: block,build_blocks,delete_blocks,build_block_permutation
-  USE ED_BLOCKS_MPI, only: plan_blocks_MPI,init_blocks_MPI,delete_blocks_MPI,mpiVecDim,scatter_fock_MPI
-  USE ED_OPERATORS, only: init_operators,delete_operators
-  USE ED_OPERATORS_NORMAL, only: build_local_operators_normal,build_hybridization_operators_normal,real_operators_normal
-  USE ED_FACTORIZED_HxV, only: init_factorized_HxV_MPI,delete_factorized_HxV_MPI,spMatVec_factorized_MPI_c,spMatVec_factorized_MPI_d
+  USE ED_MPI, only: delete_transpose_MPI
+  USE ED_MPI_NORMAL, only: open_normal_MPI,close_normal_MPI
+  USE ED_BLOCKS, only: block,build_block_permutation,scatter_fock_MPI
+  USE ED_HAMILTONIAN_NORMAL_FACTORIZED_HxV
 #endif
   implicit none
   private
@@ -45,51 +43,9 @@ MODULE ED_HAMILTONIAN_NORMAL
   integer,protected,public :: normal_comm=MPI_COMM_NULL
   type(block),allocatable  :: blocks(:)
   integer                  :: nl,nr
-  logical                  :: own_comm=.false.
 #endif
 
 contains
-
-#ifdef _MPI
-  subroutine setup_sector_MPI(isector,required,layout)
-    integer,intent(in)  :: isector,required
-    integer,intent(out) :: layout(2)
-    integer             :: active,dmin,dmax,color,ierr
-    !
-    call get_cut(Ns,Norb,bath_type,ed_mpi_cut,nl,nr)
-    call build_blocks(isector,nl,nr,blocks)
-    call plan_blocks_MPI(blocks,MpiSize,required,active,dmin,dmax)
-    if(active==0)error stop "setup_sector_MPI: insufficient sector dimension"
-    layout = [nl,active]
-    mpiAllThreads = active==MpiSize
-    if(MpiMaster.and.ed_verbose>3)write(LOGfile,*) &
-         "NORMAL cut, active ranks, min/max local size ",ed_mpi_cut,active,dmin,dmax
-    !
-    normal_comm = MpiComm
-    own_comm = .not.mpiAllThreads
-    if(own_comm)then
-       color = merge(0,MPI_UNDEFINED,MpiRank<active)
-       call MPI_Comm_split(MpiComm,color,MpiRank,normal_comm,ierr)
-       if(ierr/=MPI_SUCCESS)error stop "setup_sector_MPI: MPI_Comm_split"
-    endif
-    nullify(spHtimesV_p)
-    if(normal_comm==MPI_COMM_NULL)return
-    !
-    call init_blocks_MPI(blocks,normal_comm)
-    call init_operators(blocks,Norb,ed_mode)
-    call build_local_operators_normal(blocks,nl,nr)
-    call build_hybridization_operators_normal(blocks,nl,nr)
-#ifdef _CMPLX_NORMAL
-    call init_factorized_HxV_MPI(blocks,is_complex=.true.)
-    spHtimesV_p => spMatVec_factorized_MPI_c
-#else
-    call real_operators_normal()
-    call init_factorized_HxV_MPI(blocks,is_complex=.false.)
-    spHtimesV_p => spMatVec_factorized_MPI_d
-#endif
-  end subroutine setup_sector_MPI
-#endif
-
 
   logical function use_normal_blocks() result(active)
     active = .false.
@@ -109,7 +65,7 @@ contains
   subroutine build_Hv_sector_normal(isector,Hmat,min_local,layout)
     integer,optional,intent(in)        :: min_local
     integer,optional,intent(out)       :: layout(2)
-    integer                            :: required,info(2)
+    integer                            :: method,required,info(2)
     !
     ! Builds the matrix-vector product :math:`H\times \vec{v}` in the current sector.
     !
@@ -164,12 +120,37 @@ contains
     !
     if(present(layout))layout = 0
     call build_sector(isector,Hsector)
+    !
+    ! Dense requests retain the original Fock basis.
+    method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
 #ifdef _MPI
+    ! Only sectors previously routed to blocks may change backend.
     if(.not.present(Hmat).and.use_normal_blocks())then
        required = 1
        if(present(min_local))required = min_local
-       if(required<1)error stop "build_Hv_sector_normal: invalid min_local"
-       call setup_sector_MPI(isector,required,info)
+       select case(ed_hxv_method)
+       case("auto","factorized")
+          method = HXV_FACTORIZED
+       case("direct")
+          method = HXV_DIRECT
+       case("stored")
+          method = HXV_STORED
+       case default
+          error stop "build_Hv_sector_normal: invalid ed_hxv_method"
+       end select
+       if(method/=HXV_FACTORIZED)then
+          allocate(DimUps(Ns_Ud),DimDws(Ns_Ud))
+          Dim = Hsector%Dim
+          DimUp = Hsector%DimUp
+          DimDw = Hsector%DimDw
+          DimUps = Hsector%DimUps
+          DimDws = Hsector%DimDws
+          call open_normal_MPI(method,required,normal_comm)
+          return
+       endif
+       nullify(spHtimesV_p)
+       call ed_buildH_factorized_normal(isector,blocks,nl,nr,normal_comm,required,info)
+       if(normal_comm/=MPI_COMM_NULL)spHtimesV_p => factorizedMatVec_MPI_normal_main
        if(present(layout))layout = info
        return
     endif
@@ -266,8 +247,8 @@ contains
        return
     endif
     !
-    select case (ed_sparse_H)
-    case (.true.)
+    select case(method)
+    case(HXV_STORED)
        if(ed_total_ud)then
           spHtimesV_p => spMatVec_normal_main
 #ifdef _MPI
@@ -281,7 +262,7 @@ contains
 #endif
           call ed_buildh_normal_orbs()
        endif
-    case (.false.)
+    case(HXV_DIRECT)
 #ifdef _DEBUG
        if(ed_verbose>2)write(Logfile,"(A)")"DEBUG ed_build_Hv_sector NORMAL: direct H*v product, no further debug info..."
 #endif
@@ -319,23 +300,16 @@ contains
 #endif
     call delete_sector(Hsector)
 #ifdef _MPI
-    if(allocated(blocks))then
-       ! Release the layout before freeing its borrowed communicator.
-       nullify(spHtimesV_p)
-       if(normal_comm/=MPI_COMM_NULL)then
-          call delete_factorized_HxV_MPI()
-          call delete_operators()
-          call delete_blocks_MPI()
-          if(own_comm)then
-             call MPI_Comm_free(normal_comm,ierr)
-             if(ierr/=MPI_SUCCESS)error stop "delete_Hv_sector_normal: MPI_Comm_free"
-          endif
-       endif
-       call delete_blocks(blocks)
-       own_comm = .false.
-       normal_comm = MPI_COMM_NULL
+    if(MpiFock%parent/=MPI_COMM_NULL)then
+       call close_normal_MPI(normal_comm)
        return
     endif
+    if(allocated(blocks))then
+       nullify(spHtimesV_p)
+       call ed_deleteH_factorized_normal(blocks,normal_comm)
+       return
+    endif
+    call delete_transpose_MPI()
 #endif
     deallocate(DimUps)
     deallocate(DimDws)
@@ -408,6 +382,11 @@ contains
     integer :: DimDws(Ns_Ud),DimDw
     !
 #ifdef _MPI
+    if(MpiFock%parent/=MPI_COMM_NULL)then
+       if(Hsector%index/=isector)error stop "vecDim_Hv_sector_normal: wrong sector"
+       vecDim = MpiFock%nlocal
+       return
+    endif
     if(allocated(blocks))then
        if(Hsector%index/=isector)error stop "vecDim_Hv_sector_normal: wrong sector"
        vecDim = 0
@@ -478,7 +457,17 @@ contains
     if(norm2/=0d0)then
 #ifdef _MPI
        ! Convert from Fock order only on the active communicator.
-       if(MpiStatus.and.layout(2)>0)then
+       if(MpiFock%parent/=MPI_COMM_NULL)then
+          if(normal_comm/=MPI_COMM_NULL)then
+             allocate(vvloc(MpiFock%nlocal))
+             call scatter_vector_MPI(normal_comm,vvinit,vvloc)
+             call sp_lanc_tridiag(normal_comm,spHtimesV_p,vvloc,alanc,blanc)
+          endif
+          if(.not.mpiAllThreads)then
+             call bcast_MPI(MpiFock%parent,alanc)
+             call bcast_MPI(MpiFock%parent,blanc)
+          endif
+       else if(MpiStatus.and.layout(2)>0)then
           ! vvinit is in the target sector's Fock basis on rank zero.
           if(normal_comm/=MPI_COMM_NULL)then
              ng = 0

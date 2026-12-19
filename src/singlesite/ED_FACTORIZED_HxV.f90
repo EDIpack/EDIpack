@@ -1,12 +1,14 @@
 MODULE ED_FACTORIZED_HxV
   !:synopsis: Serial and MPI contractions on electronic blocks, left index fast.
-  USE iso_fortran_env, only: int64
+  USE iso_fortran_env,  only: int64
+  !
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr
-  USE ED_BLOCKS, only: block
-  USE ED_OPERATORS, only: HL=>Hleft,HR=>Hright,A,B,Target,Nterms
+  USE ED_BLOCKS,        only: block
+  USE ED_OPERATORS,     only: HL=>Hleft,HR=>Hright,A,B,Target,Nterms
 #ifdef _MPI
-  USE ED_BLOCKS_MPI, only: check_block_MPI,mpiDimLeft,mpiDimRight,mpiOffset,&
-       mpiVecDim,mpiDim,mpiDimT,reserve_transpose_MPI,mpiNactive,mpiBlockComm,vector_transpose_MPI
+  USE ED_BLOCKS,        only: check_block_MPI,mpiDimLeft,mpiDimRight,mpiOffset,mpiVecDim,mpiDim,mpiDimT,mpiNactive,mpiBlockComm
+  USE ED_VARS_GLOBAL,   only: mpiBlockParent
+  USE ED_MPI,           only: reserve_transpose_MPI,vector_transpose_MPI
 #endif
   implicit none
   private
@@ -15,84 +17,74 @@ MODULE ED_FACTORIZED_HxV
   integer                :: sector_size=0
   real(8),allocatable    :: work_d(:)
   complex(8),allocatable :: work_c(:)
+#ifdef _MPI
+  real(8),allocatable    :: scratch_d(:,:)
+  complex(8),allocatable :: scratch_c(:,:)
+  integer                :: mpi_blocks=0
+#endif
   !
-  ! Initialize after building all ED_OPERATORS for blocks(:).
-  ! is_complex selects complex(8) or real(8) CSR values and workspace.
-  ! Only offsets and a single scratch array are owned here. Call again
-  ! after replacing the operators. Invalid shapes or offsets stop.
-  ! Release the workspace before deleting the active operators.
-  public :: init_factorized_HxV,delete_factorized_HxV
   !
-  ! Overwrite Hv(:) with H v for distinct full sector vectors in
-  ! block order, left index fast. No Fock basis permutation or MPI.
-  ! The serial callbacks use the same ordering and require Nloc equal
-  ! to the sector size. Invalid sizes or arithmetic stop. One active
-  ! sector per rank, with shared scratch, so calls are not reentrant.
   interface apply_factorized_HxV
      module procedure :: apply_factorized_HxV_d
      module procedure :: apply_factorized_HxV_c
   end interface
-  public :: apply_factorized_HxV
-  public :: spMatVec_factorized_d,spMatVec_factorized_c
   !
-  ! Accumulate Hleft V + V transpose(Hright) in Hv. Both operators
-  ! are square. V has shape (Hleft%Nrow,Hright%Nrow) and starts at
-  ! offset+1 in v. The same offset applies to Hv. No conjugation.
   interface apply_local_direct
      module procedure :: apply_local_direct_d
      module procedure :: apply_local_direct_c
   end interface
-  public :: apply_local_direct
   !
-  ! Accumulate Aop V transpose(Bop), i.e. (Bop x Aop) vec(V).
-  ! V(Aop%Ncol,Bop%Ncol) starts at col_offset+1 in v. The result
-  ! has shape (Aop%Nrow,Bop%Nrow) at row_offset+1 in Hv. Rectangular
-  ! operators are allowed. The temporary holds Aop V only.
   interface apply_AxB_direct
      module procedure :: apply_AxB_direct_d
      module procedure :: apply_AxB_direct_c
   end interface
-  public :: apply_AxB_direct
   !
-  ! Both interfaces require distinct rank-one v and Hv, real(8) or
-  ! complex(8), and initialized CSR factors of the same numeric type.
-  ! Use complete replicated matrices even in MPI builds. No collective
-  ! calls. Invalid factors, dimensions or vector ranges stop execution.
-  ! The caller skips inactive pairs and initializes Hv once per H*v.
 #ifdef _MPI
-  !
-  real(8),allocatable    :: scratch_d(:,:)
-  complex(8),allocatable :: scratch_c(:,:)
-  integer                :: mpi_blocks=0
-  !
-  ! Initialize after init_blocks_MPI and operator construction on each
-  ! rank. Reinitialize whenever either changes. is_complex selects CSR
-  ! arithmetic. Release before deleting the layout (owns MPI buffers).
-  public :: init_factorized_HxV_MPI,delete_factorized_HxV_MPI
-  ! Collective, non-reentrant. Overwrite Hv with H v in local block
-  ! order. Distinct contiguous vectors must have length mpiVecDim,
-  ! including zero. Wrong arithmetic or sizes stop. Callback Nloc is
-  ! local. All ranks traverse the same replicated list of active terms.
-  public :: apply_factorized_HxV_MPI,spMatVec_factorized_MPI_d,spMatVec_factorized_MPI_c
   interface apply_factorized_HxV_MPI
      module procedure apply_factorized_HxV_MPI_d,apply_factorized_HxV_MPI_c
   end interface
   !
-  ! Collective after init_blocks_MPI. All ranks call in the same order,
-  ! including ranks with empty local vectors. v and Hv are distinct
-  ! local vectors of length mpiVecDim. CSR factors are replicated.
-  ! Accumulate Hleft Vq + Vq transpose(Hright) in block q or
-  ! Aop Vq transpose(Bop) in block k. Arguments are (left,right,q,v,Hv)
-  ! and (Aop,Bop,k,q,v,Hv). Invalid layouts, factors or sizes stop.
-  public :: apply_local_MPI_direct,apply_AxB_MPI_direct
   interface apply_local_MPI_direct
      module procedure apply_local_MPI_d,apply_local_MPI_c
   end interface
+  !
   interface apply_AxB_MPI_direct
      module procedure apply_AxB_MPI_d,apply_AxB_MPI_c
   end interface
 #endif
+
+
+
+
+
+
+  ! Initialize after building all ED_OPERATORS for blocks(:).
+  public :: init_factorized_HxV
+  public :: delete_factorized_HxV
+  public :: apply_factorized_HxV
+  public :: spMatVec_factorized_d
+  public :: spMatVec_factorized_c
+  ! Accumulate Hleft V + V transpose(Hright) in Hv.
+  public :: apply_local_direct
+  ! Accumulate Aop V transpose(Bop), i.e. (Bop x Aop) vec(V).
+  public :: apply_AxB_direct
+#ifdef _MPI
+  ! Initialize after init_blocks_MPI and operator construction on each rank.
+  public :: init_factorized_HxV_MPI
+  public :: delete_factorized_HxV_MPI
+  public :: apply_factorized_HxV_MPI
+  public :: spMatVec_factorized_MPI_d
+  public :: spMatVec_factorized_MPI_c
+  public :: apply_local_MPI_direct
+  public :: apply_AxB_MPI_direct
+#endif
+
+
+
 contains
+
+
+
 
   subroutine check_factor(op,is_complex)
     type(sparse_matrix_csr),intent(in) :: op
@@ -113,6 +105,11 @@ contains
        endif
     enddo
   end subroutine check_factor
+
+
+
+
+
 
   subroutine validate_sector(blocks,is_complex,total,nwork)
     type(block),intent(in) :: blocks(:)
@@ -149,8 +146,13 @@ contains
           nwork = max(nwork,int(A(it,q)%Nrow,int64)*dr)
        enddo
     enddo
-    !
   end subroutine validate_sector
+
+
+
+
+
+
 
   subroutine init_factorized_HxV(blocks,is_complex)
     type(block),intent(in) :: blocks(:)
@@ -175,6 +177,13 @@ contains
     if(allocated(work_c))deallocate(work_c)
     sector_size = 0
   end subroutine delete_factorized_HxV
+
+
+
+
+
+
+
 
   subroutine spMatVec_factorized_d(Nloc,v,Hv)
     integer                  :: Nloc
@@ -314,6 +323,19 @@ contains
     enddo
   end subroutine tensor_kernel_d
 
+
+
+
+
+
+
+
+
+
+
+
+
+
   subroutine spMatVec_factorized_c(Nloc,v,Hv)
     integer                  :: Nloc
     complex(8)               :: v(Nloc),Hv(Nloc)
@@ -452,6 +474,21 @@ contains
     enddo
   end subroutine tensor_kernel_c
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 #ifdef _MPI
   subroutine init_factorized_HxV_MPI(blocks,is_complex)
     type(block),intent(in) :: blocks(:)
@@ -502,6 +539,7 @@ contains
     mpi_blocks = 0
   end subroutine delete_factorized_HxV_MPI
 
+!DIY Fortran TEMPLATE:
 #define SCALAR real(8)
 #define SCRATCH scratch_d
 #define CALLBACK spMatVec_factorized_MPI_d
@@ -521,6 +559,10 @@ contains
 #undef LOCAL_PROC
 #undef TENSOR_PROC
 #undef KERNEL_PROC
+
+
+
+
 #define SCALAR complex(8)
 #define SCRATCH scratch_c
 #define CALLBACK spMatVec_factorized_MPI_c
@@ -541,4 +583,8 @@ contains
 #undef TENSOR_PROC
 #undef KERNEL_PROC
 #endif
+
+
+
+
 END MODULE ED_FACTORIZED_HxV

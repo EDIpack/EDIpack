@@ -4,7 +4,8 @@ program blocks_superc
   USE ED_SETUP,       only: get_superc_sector_dimension,get_normal_sector_dimension
   USE ED_SECTOR,      only: build_sector,delete_sector
   USE ED_AUX_FUNX,    only: binary_search
-  USE ED_CUT
+  USE ED_AUX_FUNX, only: get_cut
+  USE ED_INPUT_VARS, only: bath_type,ed_mpi_cut
   USE ED_BLOCKS
   implicit none
   character(len=8),parameter :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
@@ -37,7 +38,9 @@ contains
              if(getDim(isector)/=get_superc_sector_dimension(getSz(isector)))error stop "sector dimension"
              call build_sector(isector,reference)
              do ic=1,size(cuts)
-                call get_cut(Ns,Norb,baths(ib),cuts(ic),nl,nr)
+                bath_type  = baths(ib)
+                ed_mpi_cut = cuts(ic)
+                call get_cut(nl,nr)
                 call build_blocks(isector,nl,nr,blocks)
                 call check_basis()
                 checks = checks+1

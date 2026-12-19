@@ -8,15 +8,15 @@ program factorized_nonsu2
   USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
   USE ED_VARS_GLOBAL, only: getBathStride
   USE ED_FACTORIZED_HxV
-  USE ED_CUT
+  USE ED_AUX_FUNX, only: get_cut
+  USE ED_INPUT_VARS, only: ed_mpi_cut
   USE ED_BLOCKS
   USE ED_OPERATORS, only: init_operators,delete_operators
   USE ED_OPERATORS_NONSU2
 #ifdef _MPI
   USE MPI
-  USE ED_BLOCKS_MPI
   USE ED_VARS_GLOBAL, only: MpiComm,MpiComm_Global,MpiSize,MpiRank,MpiMaster,spHtimesV_cc
-  USE ED_INPUT_VARS, only: ed_mpi_cut,lanc_ngfiter,ed_verbose
+  USE ED_INPUT_VARS, only: lanc_ngfiter,ed_verbose
   USE ED_HAMILTONIAN_NONSU2, only: build_Hv_sector_nonsu2,delete_Hv_sector_nonsu2,&
        vecDim_Hv_sector_nonsu2,nonsu2_comm,tridiag_Hv_sector_nonsu2
 #endif
@@ -93,7 +93,8 @@ program factorized_nonsu2
         a = isector
         call ed_buildH_nonsu2_main(a)
         do ic=1,size(cuts)
-           call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
+           ed_mpi_cut = cuts(ic)
+           call get_cut(nl,nr)
            call check_product()
            checks = checks+1
         enddo

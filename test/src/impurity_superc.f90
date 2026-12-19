@@ -6,7 +6,8 @@ program impurity_superc
        impHloc,mfHloc,impHloc_anomalous,Uloc_internal,Ust_internal,Jh_internal,Jx_internal,Jp_internal
   USE ED_HAMILTONIAN_SUPERC_DIRECT_HxV, only: directMatVec_superc_main
   USE ED_HAMILTONIAN_SUPERC_STORED_HxV, only: ed_buildH_superc_main
-  USE ED_CUT
+  USE ED_AUX_FUNX, only: get_cut
+  USE ED_INPUT_VARS, only: ed_mpi_cut
   USE ED_BLOCKS
   USE ED_OPERATORS
   USE ED_OPERATORS_SUPERC
@@ -73,7 +74,8 @@ program impurity_superc
               Ns = Norb+Nbath
            endif
            Nlevels = 2*Ns
-           call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
+           ed_mpi_cut = cuts(ic)
+           call get_cut(nl,nr)
            if(ic==2.and.nl==Norb)error stop "missing spectator sites"
            call dimensions()
            do isector=1,2*Ns+1

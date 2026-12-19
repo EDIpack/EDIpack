@@ -8,12 +8,32 @@ MODULE ED_HAMILTONIAN_NONSU2_DIRECT_HxV
 
   !>Sparse Mat-Vec direct on-the-fly product 
   public  :: directMatVec_nonsu2_main
-
-
-
+#ifdef _MPI
+  ! Electronic Fock rows MpiIstart:MpiIend on MpiComm, in rank order.
+  ! v and Hv contain Nloc local coefficients. Requires the matching
+  ! Fock sector and, for stored products, the distributed CSR rows.
+  ! This entry point does not accept a factorized block layout.
+  public :: directMatVec_MPI_nonsu2_main
+#endif
 
 contains
 
+
+
+#ifdef _MPI
+  subroutine directMatVec_MPI_nonsu2_main(Nloc,v,Hv)
+    USE ED_MPI, only: collect_fock_MPI
+    integer                :: Nloc
+    complex(8)             :: v(Nloc),Hv(Nloc)
+    !
+    if(.not.Hsector%status.or.DimPh/=1)error stop "directMatVec_MPI_nonsu2_main: invalid sector"
+    if(Nloc/=MpiIend-MpiIstart+1.or.MpiIshift/=MpiIstart-1)&
+         error stop "directMatVec_MPI_nonsu2_main: invalid local range"
+    !
+    call collect_fock_MPI(MpiFock,v)
+    call direct_rows(MpiFock%cvec,Hv,MpiIshift)
+  end subroutine directMatVec_MPI_nonsu2_main
+#endif
 
 
   subroutine directMatVec_nonsu2_main(Nloc,vin,Hv)
@@ -24,6 +44,15 @@ contains
     integer                                           :: Nloc  !Global dimension of the problem. :code:`size(v)=Nloc=size(Hv)`
     complex(8),dimension(Nloc)                        :: vin   !input vector (passed by Arpack/Lanczos) :math:`\vec{v}`
     complex(8),dimension(Nloc)                        :: Hv    !output vector (required by Arpack/Lanczos) :math:`\vec{w}`
+    !
+    call direct_rows(vin,Hv,0)
+  end subroutine directMatVec_nonsu2_main
+
+
+  subroutine direct_rows(vin,Hv,MpiIshift)
+    complex(8),intent(in)  :: vin(:)
+    complex(8),intent(out) :: Hv(:)
+    integer,intent(in)     :: MpiIshift
     integer                                           :: isector
     integer,dimension(Nlevels)                        :: ib
     integer,dimension(Ns)                             :: ibup,ibdw
@@ -39,7 +68,7 @@ contains
     Dim = getdim(isector)
     DimEl = Dim/DimPh
     !
-    if(Nloc/=dim)stop "directMatVec_cc ERROR: Nloc /= dim(isector)"
+    if(size(vin)/=Dim)error stop "direct_rows: wrong global size"
     !
     !Get diagonal hybridization, bath energy
     if(allocated(diag_hybr))deallocate(diag_hybr)
@@ -87,9 +116,9 @@ contains
     !
     Hv=zero
     !-----------------------------------------------!
-    states: do j=MpiIstart,MpiIend
-       j_el = mod(i-1,DimEl) + 1
-       iph = (i-1)/DimEl + 1
+    states: do j=MpiIshift+1,MpiIshift+size(Hv)
+       j_el = mod(j-1,DimEl) + 1
+       iph = (j-1)/DimEl + 1
        m    = Hsector%H(1)%map(j_el)
        ib   = bdecomp(m,2*Ns)
        !
@@ -120,6 +149,6 @@ contains
     enddo states
     !-----------------------------------------------!
     !
-  end subroutine directMatVec_nonsu2_main
+  end subroutine direct_rows
 
 end MODULE ED_HAMILTONIAN_NONSU2_DIRECT_HXV

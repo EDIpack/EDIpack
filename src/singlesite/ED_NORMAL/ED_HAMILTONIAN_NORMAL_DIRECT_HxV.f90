@@ -3,6 +3,9 @@ MODULE ED_HAMILTONIAN_NORMAL_DIRECT_HxV
   !Constructs and applies on-the-fly each term of the sector Hamiltonian to the input
   !vector :math:`\vec{w} = H\times \vec{v}` in a Arpack/Lanczos framework.
   USE ED_HAMILTONIAN_NORMAL_COMMON
+#ifdef _MPI
+  USE ED_MPI, only: vector_transpose_MPI,collect_fock_MPI
+#endif
   implicit none
   private
 
@@ -18,6 +21,7 @@ MODULE ED_HAMILTONIAN_NORMAL_DIRECT_HxV
 
 
 contains
+
 
 
   subroutine directMatVec_normal_main(Nloc,vin,Hv)
@@ -335,10 +339,10 @@ contains
        i_start = 1 + (iph-1)*DimUp*MpiQdw
        i_end = iph*DimUp*MpiQdw
        !
-       call vector_transpose_MPI(DimUp,MpiQdw,Vin(i_start:i_end),DimDw,MpiQup,vt) !Vin^T --> Vt
+       call vector_transpose_MPI(MpiComm,DimUp,DimDw,Vin(i_start:i_end),vt) !Vin^T --> Vt
        include "direct_mpi/HxV_dw.f90"
        deallocate(vt) ; allocate(vt(DimUp*mpiQdw)) ;vt=zero         !reallocate Vt
-       call vector_transpose_MPI(DimDw,mpiQup,Hvt,DimUp,mpiQdw,vt) !Hvt^T --> Vt
+       call vector_transpose_MPI(MpiComm,DimDw,DimUp,Hvt,vt) !Hvt^T --> Vt
        Hv(i_start:i_end) = Hv(i_start:i_end) + Vt
        !
        deallocate(vt,Hvt)
@@ -353,11 +357,21 @@ contains
     !
     !NON-LOCAL HAMILTONIAN PART: H_non_loc*vin = vout
     if(either_condition)then
-       N = 0
-       call AllReduce_MPI(MpiComm,Nloc,N)
-       !
-       allocate(vt(N)) ; vt = zero
-       call allgather_vector_MPI(MpiComm,vin,vt)
+       if(MpiFock%parent/=MPI_COMM_NULL)then
+          ! Reuse the sector buffer for the nonlocal terms only.
+          call collect_fock_MPI(MpiFock,vin)
+#ifdef _CMPLX_NORMAL
+          call move_alloc(MpiFock%cvec,vt)
+#else
+          call move_alloc(MpiFock%dvec,vt)
+#endif
+       else
+          N = 0
+          call AllReduce_MPI(MpiComm,Nloc,N)
+          !
+          allocate(vt(N)) ; vt = zero
+          call allgather_vector_MPI(MpiComm,vin,vt)
+       endif
        !
        if(nonloc_condition)then
          include "direct_mpi/HxV_non_local.f90"
@@ -366,7 +380,15 @@ contains
          include "direct_mpi/HxV_sundry.f90"
        endif
        !
-       deallocate(vt)
+       if(MpiFock%parent/=MPI_COMM_NULL)then
+#ifdef _CMPLX_NORMAL
+          call move_alloc(vt,MpiFock%cvec)
+#else
+          call move_alloc(vt,MpiFock%dvec)
+#endif
+       else
+          deallocate(vt)
+       endif
     endif
     !-----------------------------------------------!
     !
@@ -473,10 +495,10 @@ contains
        i_start = 1 + (iph-1)*DimUp*MpiQdw
        i_end = iph*DimUp*MpiQdw
        !
-       call vector_transpose_MPI(DimUp,MpiQdw,Vin(i_start:i_end),DimDw,MpiQup,vt) !Vin^T --> Vt
+       call vector_transpose_MPI(MpiComm,DimUp,DimDw,Vin(i_start:i_end),vt) !Vin^T --> Vt
        include "direct_mpi/Orbs/HxV_dw.f90"
        deallocate(vt) ; allocate(vt(DimUp*mpiQdw)) ;vt=zero         !reallocate Vt
-       call vector_transpose_MPI(DimDw,mpiQup,Hvt,DimUp,mpiQdw,vt) !Hvt^T --> Vt
+       call vector_transpose_MPI(MpiComm,DimDw,DimUp,Hvt,vt) !Hvt^T --> Vt
        Hv(i_start:i_end) = Hv(i_start:i_end) + Vt
        !
        deallocate(Hvt,vt)

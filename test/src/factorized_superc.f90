@@ -10,8 +10,7 @@ program factorized_superc
   USE ED_VARS_GLOBAL, only: getBathStride,spHtimesV_cc
 #ifdef _MPI
   USE MPI
-  USE ED_BLOCKS_MPI
-  USE ED_INPUT_VARS, only: ed_mpi_cut,lanc_ngfiter
+  USE ED_INPUT_VARS, only: lanc_ngfiter
   USE ED_VARS_GLOBAL, only: MpiComm,MpiComm_Global,MpiRank,MpiSize,MpiMaster
   USE ED_HAMILTONIAN_SUPERC, only: build_Hv_sector_superc,delete_Hv_sector_superc,&
        vecDim_Hv_sector_superc,superc_comm,tridiag_Hv_sector_superc
@@ -19,7 +18,8 @@ program factorized_superc
   USE SF_SP_LINALG, only: sp_eigh
 #endif
   USE ED_FACTORIZED_HxV
-  USE ED_CUT
+  USE ED_AUX_FUNX, only: get_cut
+  USE ED_INPUT_VARS, only: ed_mpi_cut
   USE ED_BLOCKS
   USE ED_OPERATORS, only: Hleft,Hright,init_operators,delete_operators,&
        factorL=>A,factorR=>B,Target,Nterms
@@ -109,7 +109,8 @@ program factorized_superc
            a = isector
            call ed_buildH_superc_main(a)
            do ic=1,size(cuts)
-              call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
+              ed_mpi_cut = cuts(ic)
+              call get_cut(nl,nr)
               if(ic==2.and.nl==Norb)error stop "degenerate balanced cut"
               call check_rows(.true.)
               checks = checks+1
@@ -119,7 +120,8 @@ program factorized_superc
            call sp_delete_matrix(spH0)
            if(fixture==0)then
               do ic=1,size(cuts)
-                 call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
+                 ed_mpi_cut = cuts(ic)
+                 call get_cut(nl,nr)
                  ! Limit only the global reference to internal links.
                  call set_links(nl)
                  call ed_buildH_superc_main(a)
@@ -134,7 +136,8 @@ program factorized_superc
            call set_links(Ns)
            call ed_buildH_superc_main(a)
            do ic=1,size(cuts)
-              call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
+              ed_mpi_cut = cuts(ic)
+              call get_cut(nl,nr)
               call check_rows(.true.)
               checks = checks+1
            enddo

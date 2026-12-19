@@ -6,6 +6,10 @@ MODULE ED_AUX_FUNX
   !
   USE ED_INPUT_VARS
   USE ED_VARS_GLOBAL
+#ifdef _MPI
+  USE ED_MPI, only: scatter_sections_MPI,gather_sections_MPI,&
+       allgather_sections_MPI,scatter_basis_sections_MPI
+#endif
   USE SF_TIMER
   USE SF_LINALG, only: eye
   USE SF_SPIN
@@ -92,6 +96,19 @@ MODULE ED_AUX_FUNX
   public :: ed_set_A_ph
   public :: ed_set_G_ph
   !
+  ! Return scalar level counts Nleft,Nright per spin using Ns, Norb,
+  ! bath_type and ed_mpi_cut. imp_bath keeps only the impurity on L.
+  ! balanced keeps whole replicas and breaks ties toward smaller L.
+  ! Invalid geometry, incomplete replicas or unknown names stop.
+  ! All ranks use identical inputs and compute the cut locally.
+  public :: get_cut
+  !
+  ! Split Stride(Norb,Nbath) into equally shaped StrideLeft and
+  ! StrideRight for this cut. Zero denotes the opposite side.
+  ! Right indices start at one. Shared levels and Nbath=0 are valid.
+  ! Invalid sizes or indices stop. Maps are replicated without MPI.
+  public :: get_cut_bath_stride
+  !
   !FERMIONIC OPERATORS IN BITWISE OPERATIONS
   public :: c,cdg
   !AUX BIT OPERATIONS
@@ -134,7 +151,10 @@ MODULE ED_AUX_FUNX
   public :: ed_reset_suffix
 
 
-  !MPI PROCEDURES
+  ! Keep phonon slices separate when distributing solver vectors.
+  ! ED_MPI handles each of the DimPh sections in rank order.
+  ! Scatter reads on root, gather writes on root, allgather on all.
+  ! Basis columns follow the same convention. Null ranks do no work.
 #ifdef _MPI
   interface scatter_vector_MPI
      !
@@ -169,6 +189,67 @@ MODULE ED_AUX_FUNX
 
 
 contains
+
+
+  subroutine get_cut(Nleft,Nright)
+    integer, intent(out)          :: Nleft,Nright
+    integer                       :: width
+    !
+    ! Check the geometry and determine the indivisible group size.
+    if(Norb<1)error stop "get_cut: Norb must be positive"
+    if(Ns<Norb)error stop "get_cut: Ns must be at least Norb"
+    !
+    select case(bath_type)
+    case("normal","hybrid")
+       width = 1
+    case("replica","general")
+       width = Norb
+       if(mod(Ns,width)/=0)error stop "get_cut: Ns incompatible with complete replicas"
+    case default
+       error stop "get_cut: invalid bath_type"
+    end select
+    !
+    ! Round the midpoint down to a group boundary, keeping all
+    ! impurity levels on L even when they exceed half the system.
+    select case(to_lower(str(ed_mpi_cut)))
+    case("imp_bath")
+       Nleft = Norb
+    case("balanced")
+       Nleft = max(Norb,(Ns/width/2)*width)
+    case default
+       error stop "get_cut: invalid ed_mpi_cut"
+    end select
+    !
+    ! Count the remaining levels on R.
+    Nright = Ns-Nleft
+    !
+  end subroutine get_cut
+
+
+  ! Split the global per-spin bath indices Stride(Norb,Nbath) from
+  ! ED_SETUP using Nleft,Nright from get_cut for the same geometry.
+  ! StrideLeft and StrideRight have the same shape as Stride.
+  subroutine get_cut_bath_stride(Stride,Nleft,Nright,StrideLeft,StrideRight)
+    integer, intent(in)  :: Stride(:,:),Nleft,Nright
+    integer, intent(out) :: StrideLeft(:,:),StrideRight(:,:)
+    integer              :: Norb
+    !
+    ! Check the cut and the global bath indices.
+    Norb = size(Stride,1)
+    if(Norb<1.OR.Nleft<Norb.OR.Nright<0)error stop "get_cut_bath_stride: invalid cut dimensions"
+    if(any(shape(StrideLeft)/=shape(Stride)))error stop "get_cut_bath_stride: invalid StrideLeft shape"
+    if(any(shape(StrideRight)/=shape(Stride)))error stop "get_cut_bath_stride: invalid StrideRight shape"
+    if(any(Stride<=Norb).or.any(Stride>Nleft+Nright))error stop "get_cut_bath_stride: invalid Stride index"
+    !
+    ! Keep the original orbital and bath labels on both sides.
+    where(Stride<=Nleft)
+       StrideLeft  = Stride
+       StrideRight = 0
+    elsewhere
+       StrideLeft  = 0
+       StrideRight = Stride-Nleft
+    end where
+  end subroutine get_cut_bath_stride
 
 
   subroutine ed_reset_suffix()
@@ -594,377 +675,69 @@ contains
   !##################################################################
   !##################################################################
 #ifdef _MPI
-  !! Scatter V into the arrays Vloc on each thread: sum_threads(size(Vloc)) must be equal to size(v)
   subroutine d_scatter_vector_MPI(MpiComm,v,vloc)
-    integer                          :: MpiComm
-    real(8),dimension(:)             :: v    !size[N]
-    real(8),dimension(:)             :: vloc !size[Nloc]
-    integer                          :: i,iph,irank,Nloc,N
-    integer                          :: v_start,v_end,vloc_start,vloc_end
-    integer,dimension(:),allocatable :: Counts,Offset
-    integer                          :: MpiSize,MpiIerr
-    logical                          :: MpiMaster
+    integer,intent(in)        :: MpiComm
+    real(8),intent(in)        :: v(:)
+    real(8),intent(inout)     :: vloc(:)
     !
-#ifdef _DEBUG
-    if(ed_verbose>4)write(Logfile,"(A)")"DEBUG d_scatter_vector_MPI: scatter v into vloc"
-#endif
-    !
-    if( MpiComm == MPI_UNDEFINED .OR. MpiComm == Mpi_Comm_Null )return
-    ! stop "scatter_vector_MPI error: MpiComm == MPI_UNDEFINED"
-    !
-    MpiSize   = get_size_MPI(MpiComm)
-    MpiMaster = get_master_MPI(MpiComm)
-    !
-    Nloc = size(Vloc)
-    N = 0
-    call AllReduce_MPI(MpiComm,Nloc,N)
-    if(MpiMaster.AND.N /= size(V)) stop "scatter_vector_MPI error: size(V) != Mpi_Allreduce(Nloc)"
-    !
-    allocate(Counts(0:MpiSize-1)) ; Counts=0
-    allocate(Offset(0:MpiSize-1)) ; Offset=0
-    !
-    !Get Counts;
-    call MPI_AllGather(Nloc/DimPh,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
-    !
-    !Get Offset:
-    Offset(0)=0
-    do i=1,MpiSize-1
-       Offset(i) = Offset(i-1) + Counts(i-1)
-    enddo
-    !
-    Vloc=0d0
-    do iph=1,Dimph
-       if(MpiMaster)then
-          v_start = 1 + (iph-1)*(N/Dimph)
-          v_end = iph*(N/Dimph)
-       else
-          v_start = 1
-          v_end = 1
-       endif
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
-       call MPI_Scatterv(V(v_start:v_end),Counts,Offset,MPI_DOUBLE_PRECISION,&
-            Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_PRECISION,0,MpiComm,MpiIerr)
-    enddo
-    !
-    return
+    call scatter_sections_MPI(MpiComm,v,vloc,DimPh)
   end subroutine d_scatter_vector_MPI
 
-  subroutine c_scatter_vector_MPI(MpiComm,v,vloc)
-    integer                          :: MpiComm
-    complex(8),dimension(:)          :: v    !size[N]
-    complex(8),dimension(:)          :: vloc !size[Nloc]
-    integer                          :: i,iph,irank,Nloc,N
-    integer                          :: v_start,v_end,vloc_start,vloc_end
-    integer,dimension(:),allocatable :: Counts,Offset
-    integer                          :: MpiSize,MpiIerr
-    logical                          :: MpiMaster
-    !
-#ifdef _DEBUG
-    if(ed_verbose>4)write(Logfile,"(A)")"DEBUG c_scatter_vector_MPI: scatter v into vloc"
-#endif
-    !
-    if( MpiComm == MPI_UNDEFINED .OR. MpiComm == Mpi_Comm_Null )return
-    ! stop "scatter_vector_MPI error: MpiComm == MPI_UNDEFINED"
-    !
-    MpiSize   = get_size_MPI(MpiComm)
-    MpiMaster = get_master_MPI(MpiComm)
-    !
-    Nloc = size(Vloc)
-    N = 0
-    call AllReduce_MPI(MpiComm,Nloc,N)
-    if(MpiMaster.AND.N /= size(V)) stop "scatter_vector_MPI error: size(V) != Mpi_Allreduce(Nloc)"
-    !
-    allocate(Counts(0:MpiSize-1)) ; Counts=0
-    allocate(Offset(0:MpiSize-1)) ; Offset=0
-    !
-    !Get Counts;
-    call MPI_AllGather(Nloc/DimPh,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
-    !
-    !Get Offset:
-    Offset(0)=0
-    do i=1,MpiSize-1
-       Offset(i) = Offset(i-1) + Counts(i-1)
-    enddo
-    !
-    Vloc=zero
-    do iph=1,Dimph
-       if(MpiMaster)then
-          v_start = 1 + (iph-1)*(N/Dimph)
-          v_end = iph*(N/Dimph)
-       else
-          v_start = 1
-          v_end = 1
-       endif
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
-       call MPI_Scatterv(V(v_start:v_end),Counts,Offset,MPI_DOUBLE_COMPLEX,&
-            Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_COMPLEX,0,MpiComm,MpiIerr)
-    enddo
-    !
-    return
-  end subroutine c_scatter_vector_MPI
-
-
-  subroutine d_scatter_basis_MPI(MpiComm,v,vloc)
-    integer                :: MpiComm
-    real(8),dimension(:,:) :: v    !size[N,N]
-    real(8),dimension(:,:) :: vloc !size[Nloc,Neigen]
-    integer                :: N,Nloc,Neigen,i
-    !
-#ifdef _DEBUG
-    if(ed_verbose>4)write(Logfile,"(A)")"DEBUG d_scatter_basis_MPI: scatter many v"
-#endif
-    N      = size(v,1)
-    Nloc   = size(vloc,1)
-    Neigen = size(vloc,2)
-    if( size(v,2) < Neigen ) stop "error scatter_basis_MPI: size(v,2) < Neigen"
-    !
-    do i=1,Neigen
-       call scatter_vector_MPI(MpiComm,v(:,i),vloc(:,i))
-    end do
-    !
-    return
-  end subroutine d_scatter_basis_MPI
-
-  subroutine c_scatter_basis_MPI(MpiComm,v,vloc)
-    integer                   :: MpiComm
-    complex(8),dimension(:,:) :: v    !size[N,N]
-    complex(8),dimension(:,:) :: vloc !size[Nloc,Neigen]
-    integer                   :: N,Nloc,Neigen,i
-    !
-#ifdef _DEBUG
-    if(ed_verbose>4)write(Logfile,"(A)")"DEBUG c_scatter_basis_MPI: scatter many v"
-#endif
-    !
-    N      = size(v,1)
-    Nloc   = size(vloc,1)
-    Neigen = size(vloc,2)
-    if( size(v,2) < Neigen ) stop "error scatter_basis_MPI: size(v,2) < Neigen"
-    !
-    do i=1,Neigen
-       call scatter_vector_MPI(MpiComm,v(:,i),vloc(:,i))
-    end do
-    !
-    return
-  end subroutine c_scatter_basis_MPI
-
-
-
-
-  !! AllGather Vloc on each thread into the array V: sum_threads(size(Vloc)) must be equal to size(v)
   subroutine d_gather_vector_MPI(MpiComm,vloc,v)
-    integer                          :: MpiComm
-    real(8),dimension(:)             :: vloc !size[Nloc]
-    real(8),dimension(:)             :: v    !size[N]
-    integer                          :: i,iph,irank,Nloc,N
-    integer                          :: v_start,v_end,vloc_start,vloc_end
-    integer,dimension(:),allocatable :: Counts,Offset
-    integer                          :: MpiSize,MpiIerr
-    logical                          :: MpiMaster
+    integer,intent(in)        :: MpiComm
+    real(8),intent(in)        :: vloc(:)
+    real(8),intent(inout)     :: v(:)
     !
-#ifdef _DEBUG
-    if(ed_verbose>4)write(Logfile,"(A)")"DEBUG d_gather_basis_MPI: gather  v"
-#endif
-    !
-    if(  MpiComm == MPI_UNDEFINED .OR. MpiComm == Mpi_Comm_Null ) return
-    !stop "gather_vector_MPI error: MpiComm == MPI_UNDEFINED"
-    !
-    MpiSize   = get_size_MPI(MpiComm)
-    MpiMaster = get_master_MPI(MpiComm)
-    !
-    Nloc = size(Vloc)
-    N = 0
-    call AllReduce_MPI(MpiComm,Nloc,N)
-    if(MpiMaster.AND.N /= size(V)) stop "gather_vector_MPI error: size(V) != Mpi_Allreduce(Nloc)"
-    !
-    allocate(Counts(0:MpiSize-1)) ; Counts=0
-    allocate(Offset(0:MpiSize-1)) ; Offset=0
-    !
-    !Get Counts;
-    call MPI_AllGather(Nloc/Dimph,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
-    !
-    !Get Offset:
-    Offset(0)=0
-    do i=1,MpiSize-1
-       Offset(i) = Offset(i-1) + Counts(i-1)
-    enddo
-    !
-    do iph=1,Dimph
-       if(MpiMaster)then
-          v_start = 1 + (iph-1)*(N/Dimph)
-          v_end = iph*(N/Dimph)
-       else
-          v_start = 1
-          v_end = 1
-       endif
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
-       !
-       call MPI_Gatherv(Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_PRECISION,&
-            V(v_start:v_end),Counts,Offset,MPI_DOUBLE_PRECISION,0,MpiComm,MpiIerr)
-    enddo
-    !
-    return
+    call gather_sections_MPI(MpiComm,vloc,v,DimPh)
   end subroutine d_gather_vector_MPI
 
-  subroutine c_gather_vector_MPI(MpiComm,vloc,v)
-    integer                          :: MpiComm
-    complex(8),dimension(:)          :: vloc !size[Nloc]
-    complex(8),dimension(:)          :: v    !size[N]
-    integer                          :: i,iph,irank,Nloc,N
-    integer                          :: v_start,v_end,vloc_start,vloc_end
-    integer,dimension(:),allocatable :: Counts,Offset
-    integer                          :: MpiSize,MpiIerr
-    logical                          :: MpiMaster
-    !
-#ifdef _DEBUG
-    if(ed_verbose>4)write(Logfile,"(A)")"DEBUG c_gather_basis_MPI: gather  v"
-#endif
-    !
-    if(  MpiComm == MPI_UNDEFINED .OR. MpiComm == Mpi_Comm_Null ) return
-    !stop "gather_vector_MPI error: MpiComm == MPI_UNDEFINED"
-    !
-    MpiSize   = get_size_MPI(MpiComm)
-    MpiMaster = get_master_MPI(MpiComm)
-    !
-    Nloc = size(Vloc)
-    N = 0
-    call AllReduce_MPI(MpiComm,Nloc,N)
-    if(MpiMaster.AND.N /= size(V)) stop "gather_vector_MPI error: size(V) != Mpi_Allreduce(Nloc)"
-    !
-    allocate(Counts(0:MpiSize-1)) ; Counts=0
-    allocate(Offset(0:MpiSize-1)) ; Offset=0
-    !
-    !Get Counts;
-    call MPI_AllGather(Nloc/Dimph,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
-    !
-    !Get Offset:
-    Offset(0)=0
-    do i=1,MpiSize-1
-       Offset(i) = Offset(i-1) + Counts(i-1)
-    enddo
-    !
-    do iph=1,Dimph
-       if(MpiMaster)then
-          v_start = 1 + (iph-1)*(N/Dimph)
-          v_end = iph*(N/Dimph)
-       else
-          v_start = 1
-          v_end = 1
-       endif
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
-       !
-       call MPI_Gatherv(Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_COMPLEX,&
-            V(v_start:v_end),Counts,Offset,MPI_DOUBLE_COMPLEX,0,MpiComm,MpiIerr)
-    enddo
-    !
-    return
-  end subroutine c_gather_vector_MPI
-
-
-
-  !! AllGather Vloc on each thread into the array V: sum_threads(size(Vloc)) must be equal to size(v)
   subroutine d_allgather_vector_MPI(MpiComm,vloc,v)
-    integer                          :: MpiComm
-    real(8),dimension(:)             :: vloc !size[Nloc]
-    real(8),dimension(:)             :: v    !size[N]
-    integer                          :: i,iph,irank,Nloc,N
-    integer                          :: v_start,v_end,vloc_start,vloc_end
-    integer,dimension(:),allocatable :: Counts,Offset
-    integer                          :: MpiSize,MpiIerr
-    logical                          :: MpiMaster
+    integer,intent(in)        :: MpiComm
+    real(8),intent(in)        :: vloc(:)
+    real(8),intent(inout)     :: v(:)
     !
-#ifdef _DEBUG
-    if(ed_verbose>4)write(Logfile,"(A)")"DEBUG d_allgather_basis_MPI: allgather v"
-#endif
-    !
-    if(  MpiComm == MPI_UNDEFINED .OR. MpiComm == Mpi_Comm_Null ) return
-    ! stop "gather_vector_MPI error: MpiComm == MPI_UNDEFINED"
-    !
-    MpiSize   = get_size_MPI(MpiComm)
-    MpiMaster = get_master_MPI(MpiComm)
-    !
-    Nloc = size(Vloc)
-    N    = 0
-    call AllReduce_MPI(MpiComm,Nloc,N)
-    if(MpiMaster.AND.N /= size(V)) stop "allgather_vector_MPI error: size(V) != Mpi_Allreduce(Nloc)"
-    !
-    allocate(Counts(0:MpiSize-1)) ; Counts=0
-    allocate(Offset(0:MpiSize-1)) ; Offset=0
-    !
-    !Get Counts;
-    call MPI_AllGather(Nloc/Dimph,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
-    !
-    !Get Offset:
-    Offset(0)=0
-    do i=1,MpiSize-1
-       Offset(i) = Offset(i-1) + Counts(i-1)
-    enddo
-    !
-    V = 0d0
-    do iph=1,Dimph
-       v_start = 1 + (iph-1)*(N/Dimph)
-       v_end = iph*(N/Dimph)
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
-       call MPI_AllGatherv(Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_PRECISION,&
-            V(v_start:v_end),Counts,Offset,MPI_DOUBLE_PRECISION,MpiComm,MpiIerr)
-    enddo
-    !
-    return
+    call allgather_sections_MPI(MpiComm,vloc,v,DimPh)
   end subroutine d_allgather_vector_MPI
 
+  subroutine d_scatter_basis_MPI(MpiComm,v,vloc)
+    integer,intent(in)        :: MpiComm
+    real(8),intent(in)        :: v(:,:)
+    real(8),intent(inout)     :: vloc(:,:)
+    !
+    call scatter_basis_sections_MPI(MpiComm,v,vloc,DimPh)
+  end subroutine d_scatter_basis_MPI
+
+  subroutine c_scatter_vector_MPI(MpiComm,v,vloc)
+    integer,intent(in)        :: MpiComm
+    complex(8),intent(in)     :: v(:)
+    complex(8),intent(inout)  :: vloc(:)
+    !
+    call scatter_sections_MPI(MpiComm,v,vloc,DimPh)
+  end subroutine c_scatter_vector_MPI
+
+  subroutine c_gather_vector_MPI(MpiComm,vloc,v)
+    integer,intent(in)        :: MpiComm
+    complex(8),intent(in)     :: vloc(:)
+    complex(8),intent(inout)  :: v(:)
+    !
+    call gather_sections_MPI(MpiComm,vloc,v,DimPh)
+  end subroutine c_gather_vector_MPI
+
   subroutine c_allgather_vector_MPI(MpiComm,vloc,v)
-    integer                          :: MpiComm
-    complex(8),dimension(:)          :: vloc !size[Nloc]
-    complex(8),dimension(:)          :: v    !size[N]
-    integer                          :: i,iph,irank,Nloc,N
-    integer                          :: v_start,v_end,vloc_start,vloc_end
-    integer,dimension(:),allocatable :: Counts,Offset
-    integer                          :: MpiSize,MpiIerr
-    logical                          :: MpiMaster
+    integer,intent(in)        :: MpiComm
+    complex(8),intent(in)     :: vloc(:)
+    complex(8),intent(inout)  :: v(:)
     !
-#ifdef _DEBUG
-    if(ed_verbose>4)write(Logfile,"(A)")"DEBUG c_allgather_basis_MPI: allgather v"
-#endif
-    !
-    if(  MpiComm == MPI_UNDEFINED .OR. MpiComm == Mpi_Comm_Null ) return
-    ! stop "gather_vector_MPI error: MpiComm == MPI_UNDEFINED"
-    !
-    MpiSize   = get_size_MPI(MpiComm)
-    MpiMaster = get_master_MPI(MpiComm)
-    !
-    Nloc = size(Vloc)
-    N    = 0
-    call AllReduce_MPI(MpiComm,Nloc,N)
-    if(MpiMaster.AND.N /= size(V)) stop "allgather_vector_MPI error: size(V) != Mpi_Allreduce(Nloc)"
-    !
-    allocate(Counts(0:MpiSize-1)) ; Counts=0
-    allocate(Offset(0:MpiSize-1)) ; Offset=0
-    !
-    !Get Counts;
-    call MPI_AllGather(Nloc/Dimph,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
-    !
-    !Get Offset:
-    Offset(0)=0
-    do i=1,MpiSize-1
-       Offset(i) = Offset(i-1) + Counts(i-1)
-    enddo
-    !
-    V = zero
-    do iph=1,Dimph
-       v_start = 1 + (iph-1)*(N/Dimph)
-       v_end = iph*(N/Dimph)
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
-       call MPI_AllGatherv(Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_COMPLEX,&
-            V(v_start:v_end),Counts,Offset,MPI_DOUBLE_COMPLEX,MpiComm,MpiIerr)
-    enddo
-    !
-    return
+    call allgather_sections_MPI(MpiComm,vloc,v,DimPh)
   end subroutine c_allgather_vector_MPI
+
+  subroutine c_scatter_basis_MPI(MpiComm,v,vloc)
+    integer,intent(in)        :: MpiComm
+    complex(8),intent(in)     :: v(:,:)
+    complex(8),intent(inout)  :: vloc(:,:)
+    !
+    call scatter_basis_sections_MPI(MpiComm,v,vloc,DimPh)
+  end subroutine c_scatter_basis_MPI
 #endif
 
 

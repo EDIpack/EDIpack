@@ -5,7 +5,8 @@ program bath_superc
   USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
   USE ED_SETUP, only: get_superc_sector_dimension
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_dump_matrix
-  USE ED_CUT
+  USE ED_AUX_FUNX, only: get_cut
+  USE ED_INPUT_VARS, only: ed_mpi_cut
   USE ED_BLOCKS
   USE ED_OPERATORS
   USE ED_OPERATORS_SUPERC
@@ -44,7 +45,8 @@ program bath_superc
         err = 0d0
         do Nbath=0,merge(4,3,bath_type=="hybrid")
            call prepare()
-           call get_cut(Ns,Norb,bath_type,cuts(ic),nl,nr)
+           ed_mpi_cut = cuts(ic)
+           call get_cut(nl,nr)
            allocate(getSz(2*Ns+1),getDim(2*Ns+1))
            do s=1,2*Ns+1
               getSz(s) = s-Ns-1

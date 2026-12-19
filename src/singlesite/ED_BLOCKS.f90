@@ -3,9 +3,15 @@ MODULE ED_BLOCKS
   !
   USE ED_INPUT_VARS,  only: ed_mode,Nph,Norb,ed_total_ud
   USE ED_VARS_GLOBAL, only: sector,sector_map,Ns,Ns_ud,Ns_orb,getSz,getN,getDim
-  USE ED_AUX_FUNX, only: binary_search
+  USE ED_AUX_FUNX,    only: binary_search
   USE ED_SECTOR,      only: map_allocate,map_deallocate,get_Nup,get_Ndw
   USE ED_SETUP,       only: binomial => get_normal_sector_dimension
+#ifdef _MPI
+  USE MPI
+  USE ED_MPI, only: local_extent_MPI,delete_transpose_MPI
+  USE ED_VARS_GLOBAL, only: parent=>mpiBlockParent,mpiVecDim,mpiDimLeft,mpiDimRight,&
+       mpiDim,mpiDimT,mpiOffset,mpiNactive,mpiBlockComm
+#endif
   implicit none
   private
   !
@@ -22,42 +28,92 @@ MODULE ED_BLOCKS
      type(sector_map),dimension(:),allocatable :: Right
   end type block
   !
+  interface fock_to_blocks
+  module procedure pack_d,pack_c
+  end interface
   !
+  interface blocks_to_fock
+    module procedure unpack_d,unpack_c
+  end interface
+  !
+#ifdef _MPI
+  ! Distribution and communication of electronic blocks.
+  !
+  integer             :: nproc=0
+  integer             :: rank_id
+  integer,allocatable :: left(:)
+  integer,allocatable :: right(:)
+  integer,allocatable :: offset(:)
+  !
+  interface scatter_blocks_MPI
+     module procedure scatter_d,scatter_c
+  end interface
+  interface gather_blocks_MPI
+     module procedure gather_d,gather_c
+  end interface
+  interface restore_block_state
+     module procedure restore_state_d,restore_state_c
+  end interface
+  interface scatter_fock_MPI
+     module procedure scatter_fock_d,scatter_fock_c
+  end interface
+  interface gather_fock_MPI
+     module procedure gather_fock_d,gather_fock_c
+  end interface
+#endif
+
+
+
   ! Build or replace blocks(:) for an initialized global sector.
-  ! Use normal (ed_total_ud=T only), superc (Sz) or nonsu2 (N only).
-  ! Invalid cuts, nonzero Nph or inconsistent dimensions stop.
-  ! Supply the two level counts per spin returned by ED_CUT.
-  ! Blocks are ordered by increasing left quantum number.
-  ! Normal varies NupL fastest within each NdwL. Left and Right
-  ! each store sorted Up (1) and Dw (2) maps, Up index fastest.
-  ! Other modes use one sorted map of i_up + 2**Nside * i_down.
-  ! Maps and offsets are replicated on all ranks.
   public :: build_blocks
   ! Release all maps and blocks. Safe on an unallocated array.
   public :: delete_blocks
   ! Return the one-based index of Qleft(2), or zero if absent.
   public :: get_block_index
-  !
   ! Build signed Fock indices for consecutive block coefficients.
-  ! Supply the matching ED_SECTOR basis and cut as in build_blocks.
-  ! perm(:) has basis%DimEl entries with the left index fastest.
-  ! Normal exchanges R Up and L Dw with sign (-1)**(NupR*NdwL).
-  ! Invalid maps or dimensions stop. No MPI calls, root only is enough.
   public :: build_block_permutation
-  !
   ! Convert distinct full real or complex vectors of length size(perm).
-  ! perm(f)=sign*index maps block entry f to the original Fock entry.
-  ! Require a signed bijection. Invalid indices or vector sizes stop.
-
-  interface fock_to_blocks
-     module procedure pack_d,pack_c
-  end interface
-  interface blocks_to_fock
-     module procedure unpack_d,unpack_c
-  end interface
   public :: fock_to_blocks
   public :: blocks_to_fock
-
+  !
+  ! Specific MPI procedures:
+#ifdef _MPI
+  ! Collective signed conversions on the active sector communicator.
+  public :: scatter_fock_MPI
+  public :: gather_fock_MPI
+  ! Collective scatter(global,local) and gather(local,global) on parent.
+  ! Global is in serial block order on rank zero and empty elsewhere.
+  public :: scatter_blocks_MPI,gather_blocks_MPI
+  ! Local planning on replicated blocks. Return the largest prefix of
+  ! up to np ranks with at least required coefficients each, or zero.
+  ! dmin,dmax are extrema at that size, both zero for no feasible group.
+  public :: plan_blocks_MPI
+  ! Select an active prefix of parent with at least required local
+  ! coefficients per rank. Return [Nleft,active] on all ranks and
+  ! MPI_COMM_NULL outside the prefix. Release before freeing parent.
+  public :: open_blocks_MPI,close_blocks_MPI
+  ! Root only, after gathering native rank chunks with gather_vector_MPI.
+  ! Recover one real or complex Fock vector in place from saved [Nleft,active].
+  ! Independent of the current sector communicator and input cut.
+  public :: restore_block_state
+  ! init_blocks_MPI(blocks,comm) collectively replaces the layout for
+  ! identical, ordered blocks on a borrowed sector communicator.
+  ! mpiDimRight and mpiDimLeft count local columns of V and transpose(V).
+  ! mpiDim and mpiDimT count local coefficients in those two layouts.
+  ! mpiOffset counts preceding local coefficients in V, mpiVecDim is
+  ! their total. No sector maps are copied. Invalid layouts stop.
+  ! Call delete_blocks_MPI collectively before releasing comm or MPI.
+  ! Check global dimensions against the active layout on this rank.
+  public :: check_block_MPI
+  public :: init_blocks_MPI
+  public :: delete_blocks_MPI
+  public :: mpiVecDim
+  public :: mpiDimLeft,mpiDimRight
+  public :: mpiDim
+  public :: mpiDimT
+  public :: mpiOffset
+  public :: mpiNactive,mpiBlockComm
+#endif
 
 
 
@@ -509,9 +565,193 @@ contains
   end subroutine unpack_c
 
 
+#ifdef _MPI
+  subroutine plan_blocks_MPI(blocks,np,required,active,dmin,dmax)
+    type(block),intent(in) :: blocks(:)
+    integer,intent(in)     :: np,required
+    integer,intent(out)    :: active,dmin,dmax
+    integer                :: low,high,mid
+    integer(8)             :: total
+    !
+    if(np<1.or.required<1.or.size(blocks)==0)error stop "plan_blocks_MPI: invalid input"
+    if(any(blocks%DimLeft<1.or.blocks%DimRight<1))error stop "plan_blocks_MPI: dimensions"
+    total = sum(int(blocks%DimLeft,8)*blocks%DimRight)
+    if(total>huge(np))error stop "plan_blocks_MPI: sector too large"
+    !
+    ! The last rank gets no remainder columns, the first gets all extras.
+    low = 0
+    high = min(np,int(total)/required)
+    do while(low<high)
+       mid = low+(high-low)/2+1
+       if(sum(blocks%DimLeft*(blocks%DimRight/mid))>=required)then
+          low = mid
+       else
+          high = mid-1
+       endif
+    enddo
+    active = low
+    dmin = 0
+    dmax = 0
+    if(active==0)return
+    dmin = sum(blocks%DimLeft*(blocks%DimRight/active))
+    dmax = sum(blocks%DimLeft*(1+(blocks%DimRight-1)/active))
+  end subroutine plan_blocks_MPI
+
+  subroutine open_blocks_MPI(blocks,nl,required,comm,layout)
+    USE ED_VARS_GLOBAL, only: MpiComm,MpiSize,MpiRank,MpiMaster,mpiAllThreads
+    USE ED_INPUT_VARS, only: ed_mpi_cut,ed_verbose,LOGfile
+    type(block),intent(in) :: blocks(:)
+    integer,intent(in)     :: nl,required
+    integer,intent(out)    :: comm,layout(2)
+    integer                :: active,dmin,dmax,color,ierr
+    !
+    call plan_blocks_MPI(blocks,MpiSize,required,active,dmin,dmax)
+    if(active==0)error stop "open_blocks_MPI: insufficient sector dimension"
+    layout = [nl,active]
+    mpiAllThreads = active==MpiSize
+    if(MpiMaster.and.ed_verbose>3)write(LOGfile,*) &
+         trim(ed_mode)," cut, active ranks, min/max local size ",ed_mpi_cut,active,dmin,dmax
+    !
+    ! Borrow the solver communicator when all ranks participate.
+    comm = MpiComm
+    if(.not.mpiAllThreads)then
+       color = merge(0,MPI_UNDEFINED,MpiRank<active)
+       call MPI_Comm_split(MpiComm,color,MpiRank,comm,ierr)
+       if(ierr/=MPI_SUCCESS)error stop "open_blocks_MPI: MPI_Comm_split"
+    endif
+    if(comm/=MPI_COMM_NULL)call init_blocks_MPI(blocks,comm)
+  end subroutine open_blocks_MPI
 
 
+  subroutine close_blocks_MPI(comm)
+    USE ED_VARS_GLOBAL, only: MpiComm
+    integer,intent(inout) :: comm
+    integer               :: ierr
+    !
+    if(comm==MPI_COMM_NULL)return
+    call delete_blocks_MPI()
+    if(comm/=MpiComm)then
+       call MPI_Comm_free(comm,ierr)
+       if(ierr/=MPI_SUCCESS)error stop "close_blocks_MPI: MPI_Comm_free"
+    endif
+    comm = MPI_COMM_NULL
+  end subroutine close_blocks_MPI
 
 
+  subroutine init_blocks_MPI(blocks,comm)
+    type(block),intent(in) :: blocks(:)
+    integer,intent(in)     :: comm
+    integer                :: q,n,color,ierr
+    integer(8)             :: total
+    !
+    n = size(blocks)
+    if(comm==MPI_COMM_NULL.or.n==0)error stop "init_blocks_MPI: invalid comm or blocks"
+    total = 0
+    do q=1,n
+       associate(b=>blocks(q))
+         if(min(b%DimLeft,b%DimRight)<1.or.b%Offset/=total)&
+              error stop "init_blocks_MPI: invalid block dimensions or offset"
+         total = total+int(b%DimLeft,8)*b%DimRight
+         if(total>huge(mpiVecDim))error stop "init_blocks_MPI: sector too large"
+       end associate
+    enddo
+    !
+    call delete_blocks_MPI()
+    parent = comm
+    call MPI_Comm_size(parent,nproc,ierr)
+    if(ierr/=MPI_SUCCESS)error stop "init_blocks_MPI: MPI_Comm_size"
+    call MPI_Comm_rank(parent,rank_id,ierr)
+    if(ierr/=MPI_SUCCESS)error stop "init_blocks_MPI: MPI_Comm_rank"
+    !
+    allocate(mpiDimLeft(n),mpiDimRight(n),mpiDim(n),mpiDimT(n),mpiOffset(n))
+    allocate(mpiNactive(n),mpiBlockComm(n))
+    left = blocks%DimLeft
+    right = blocks%DimRight
+    offset = blocks%Offset
+    do q=1,n
+       mpiDimLeft(q)  = local_extent_MPI(left(q),nproc,rank_id)
+       mpiDimRight(q) = local_extent_MPI(right(q),nproc,rank_id)
+       mpiDim(q)      = left(q)*mpiDimRight(q)
+       mpiDimT(q)     = right(q)*mpiDimLeft(q)
+       mpiOffset(q)   = mpiVecDim
+       mpiVecDim      = mpiVecDim+mpiDim(q)
+       !
+       ! Include ranks receiving data only after the transpose.
+       mpiNactive(q) = min(nproc,max(left(q),right(q)))
+       mpiBlockComm(q) = parent
+       if(mpiNactive(q)==nproc)cycle
+       color = merge(0,MPI_UNDEFINED,rank_id<mpiNactive(q))
+       call MPI_Comm_split(parent,color,rank_id,mpiBlockComm(q),ierr)
+       if(ierr/=MPI_SUCCESS)error stop "init_blocks_MPI: MPI_Comm_split"
+    enddo
+  end subroutine init_blocks_MPI
+
+  subroutine delete_blocks_MPI()
+    integer :: q,ierr
+    !
+    if(parent==MPI_COMM_NULL)return
+    do q=1,size(mpiBlockComm)
+       if(mpiNactive(q)==nproc.or.mpiBlockComm(q)==MPI_COMM_NULL)cycle
+       call MPI_Comm_free(mpiBlockComm(q),ierr)
+       if(ierr/=MPI_SUCCESS)error stop "delete_blocks_MPI: MPI_Comm_free"
+    enddo
+    call delete_transpose_MPI()
+    deallocate(left,right,offset,mpiNactive,mpiBlockComm)
+    deallocate(mpiDimLeft,mpiDimRight,mpiDim,mpiDimT,mpiOffset)
+    mpiVecDim = 0
+    parent = MPI_COMM_NULL
+  end subroutine delete_blocks_MPI
+
+  subroutine check_block_MPI(q,dl,dr)
+    integer,intent(in) :: q,dl,dr
+    !
+    if(.not.allocated(left))error stop "check_block_MPI: missing layout"
+    if(q<1.or.q>size(left))error stop "check_block_MPI: invalid block"
+    if(dl/=left(q).or.dr/=right(q))error stop "check_block_MPI: inconsistent dimensions"
+  end subroutine check_block_MPI
+
+  subroutine check_vectors(ng,nl)
+    integer,intent(in) :: ng,nl
+    !
+    if(parent==MPI_COMM_NULL)error stop "check_vectors: missing MPI layout"
+    if(nl/=mpiVecDim)error stop "check_vectors: wrong local size"
+    if(ng/=merge(sum(left*right),0,rank_id==0))error stop "check_vectors: wrong global size"
+  end subroutine check_vectors
+
+  subroutine partition(q,counts,displs)
+    integer,intent(in)  :: q
+    integer,intent(out) :: counts(0:),displs(0:)
+    integer             :: p
+    !
+    do p=0,nproc-1
+       counts(p) = left(q)*local_extent_MPI(right(q),nproc,p)
+       displs(p) = offset(q)+left(q)*(p*(right(q)/nproc)+min(p,mod(right(q),nproc)))
+    enddo
+  end subroutine partition
+
+#define RESTORE_STATE restore_state_d
+#define SCALAR real(8)
+#define DATATYPE MPI_DOUBLE_PRECISION
+#define SCATTER_FOCK scatter_fock_d
+#define GATHER_FOCK gather_fock_d
+#define SCATTER_PROC scatter_d
+#define GATHER_PROC gather_d
+#include "blocks_mpi_impl.f90"
+#undef SCALAR
+#undef DATATYPE
+#undef SCATTER_FOCK
+#undef GATHER_FOCK
+#undef SCATTER_PROC
+#undef GATHER_PROC
+#undef RESTORE_STATE
+#define RESTORE_STATE restore_state_c
+#define SCALAR complex(8)
+#define DATATYPE MPI_DOUBLE_COMPLEX
+#define SCATTER_FOCK scatter_fock_c
+#define GATHER_FOCK gather_fock_c
+#define SCATTER_PROC scatter_c
+#define GATHER_PROC gather_c
+#include "blocks_mpi_impl.f90"
+#endif
 
 END MODULE ED_BLOCKS

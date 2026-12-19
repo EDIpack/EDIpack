@@ -1,9 +1,11 @@
 program cut_bath_stride
-  USE ED_CUT, only: get_cut,get_cut_bath_stride
+  USE ED_INPUT_VARS, only: Norb,bath_type,ed_mpi_cut
+  USE ED_VARS_GLOBAL, only: Ns
+  USE ED_AUX_FUNX, only: get_cut,get_cut_bath_stride
   implicit none
   character(8),parameter :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
   character(8),parameter :: cuts(*)=[character(8)::"imp_bath","balanced"]
-  integer                :: ib,ic,Norb,Nbath,checks,replicas
+  integer                :: ib,ic,Nbath,checks,replicas
   !
   checks = 0
   replicas = 0
@@ -25,7 +27,7 @@ contains
     character(*),intent(in) :: bath,cut
     integer,intent(in)      :: no,nb
     integer                 :: stride(no,nb),left(no,nb),right(no,nb)
-    integer                 :: ns,nl,nr,a,p,i,width
+    integer                 :: nl,nr,a,p,i,width
     !
     ! Reproduce ED_SETUP ordering, including shared hybrid levels.
     ns = no+no*nb
@@ -51,7 +53,9 @@ contains
        enddo
     end select
     !
-    call get_cut(ns,no,bath,cut,nl,nr)
+    bath_type  = bath
+    ed_mpi_cut = cut
+    call get_cut(nl,nr)
     call get_cut_bath_stride(stride,nl,nr,left,right)
     !
     ! Check the split against all admissible cut positions.

@@ -3,6 +3,9 @@ MODULE ED_HAMILTONIAN_NORMAL_STORED_HxV
   !Constructs each terms of the sector Hamiltonian storing them into different :f:var:`sparse_matrix` instances, implement the corresponding matrix-vector products using stored sparse matrices. 
   !
   USE ED_HAMILTONIAN_NORMAL_COMMON
+#ifdef _MPI
+  USE ED_MPI, only: vector_transpose_MPI,collect_fock_MPI
+#endif
   implicit none
   private
 
@@ -843,7 +846,7 @@ contains
        Hvt=zero
        i_start = 1 + (iph-1)*DimUp*MpiQdw
        i_end = iph*DimUp*MpiQdw
-       call vector_transpose_MPI(DimUp,MpiQdw,v(i_start:i_end),DimDw,MpiQup,vt)
+       call vector_transpose_MPI(MpiComm,DimUp,DimDw,v(i_start:i_end),vt)
        do idw=1,MpiQup             !<= Transposed order:  column-wise DW <--> UP  
           do iup=1,DimDw           !<= Transposed order:  column-wise DW <--> UP
              i = iup + (idw-1)*DimDw
@@ -861,7 +864,7 @@ contains
           enddo
        end do
        deallocate(vt) ; allocate(vt(DimUp*mpiQdw)) ; vt=0d0
-       call vector_transpose_MPI(DimDw,mpiQup,Hvt,DimUp,mpiQdw,vt)
+       call vector_transpose_MPI(MpiComm,DimDw,DimUp,Hvt,vt)
        Hv(i_start:i_end) = Hv(i_start:i_end) + Vt
        deallocate(vt,Hvt)
     end do
@@ -904,11 +907,21 @@ contains
     !
     !Non-Local:
     if(either_condition)then
-       N = 0
-       call AllReduce_MPI(MpiComm,Nloc,N)
-       ! 
-       allocate(vt(N)) ; vt = 0d0
-       call allgather_vector_MPI(MpiComm,v,vt)
+       if(MpiFock%parent/=MPI_COMM_NULL)then
+          ! Reuse the sector buffer for the nonlocal terms only.
+          call collect_fock_MPI(MpiFock,v)
+#ifdef _CMPLX_NORMAL
+          call move_alloc(MpiFock%cvec,vt)
+#else
+          call move_alloc(MpiFock%dvec,vt)
+#endif
+       else
+          N = 0
+          call AllReduce_MPI(MpiComm,Nloc,N)
+          !
+          allocate(vt(N)) ; vt = 0d0
+          call allgather_vector_MPI(MpiComm,v,vt)
+       endif
        !
        do i=1,Nloc
           iph  = (i-1)/(DimUp*MpiQdw)  + 1
@@ -923,7 +936,15 @@ contains
              Hv(i) = Hv(i) + val*Vt(j)
           enddo matmul
        enddo
-       deallocate(Vt)
+       if(MpiFock%parent/=MPI_COMM_NULL)then
+#ifdef _CMPLX_NORMAL
+          call move_alloc(vt,MpiFock%cvec)
+#else
+          call move_alloc(vt,MpiFock%dvec)
+#endif
+       else
+          deallocate(vt)
+       endif
     endif
     !
   end subroutine spMatVec_mpi_normal_main
@@ -1015,7 +1036,7 @@ contains
        i_start = 1 + (iph-1)*DimUp*MpiQdw
        i_end = iph*DimUp*MpiQdw
        !
-       call vector_transpose_MPI(DimUp,MpiQdw,v(i_start:i_end),DimDw,MpiQup,vt)
+       call vector_transpose_MPI(MpiComm,DimUp,DimDw,v(i_start:i_end),vt)
        Hvt=zero  
        do iidw=1,MpiQup            !<= Transposed order:  column-wise DW <--> UP  
           do iiup=1,DimDw          !<= Transposed order:  column-wise DW <--> UP  
@@ -1039,7 +1060,7 @@ contains
           enddo
        end do
        deallocate(vt) ; allocate(vt(DimUp*mpiQdw)) ; vt=zero
-       call vector_transpose_MPI(DimDw,mpiQup,Hvt,DimUp,mpiQdw,vt)
+       call vector_transpose_MPI(MpiComm,DimDw,DimUp,Hvt,vt)
        Hv(i_start:i_end) = Hv(i_start:i_end) + vt
        deallocate(vt,Hvt)
     enddo

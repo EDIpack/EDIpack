@@ -3,7 +3,8 @@ program operators_superc
   USE ED_VARS_GLOBAL, only: Ns,getSz,getDim
   USE ED_SETUP,       only: get_superc_sector_dimension
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_insert_element
-  USE ED_CUT
+  USE ED_AUX_FUNX, only: get_cut
+  USE ED_INPUT_VARS, only: bath_type,ed_mpi_cut
   USE ED_BLOCKS
   USE ED_OPERATORS
   implicit none
@@ -26,7 +27,9 @@ program operators_superc
               getSz(isector) = isector-Ns-1
               getDim(isector) = get_superc_sector_dimension(getSz(isector))
               do ic=1,size(cuts)
-                 call get_cut(Ns,Norb,baths(ib),cuts(ic),nl,nr)
+                 bath_type  = baths(ib)
+                 ed_mpi_cut = cuts(ic)
+                 call get_cut(nl,nr)
                  call build_blocks(isector,nl,nr,blocks)
                  call check_sector()
                  checks = checks+1
