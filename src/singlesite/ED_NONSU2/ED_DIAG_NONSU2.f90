@@ -18,6 +18,7 @@ module ED_DIAG_NONSU2
   USE ED_SETUP
   USE ED_SECTOR
   USE ED_HAMILTONIAN_NONSU2
+  USE ED_BLOCKS, only: blocks_to_fock
   implicit none
   private
 
@@ -211,6 +212,15 @@ contains
 #endif
           !
           if(MpiMaster.AND.ed_verbose>3)write(LOGfile,*)""
+          ! Restore Fock order once per converged serial eigenvector.
+          if(allocated(nonsu2_permutation))then
+             allocate(eig_basis_tmp(vecDim,1))
+             do j=1,Neigen
+                call blocks_to_fock(nonsu2_permutation,eig_basis(:,j),eig_basis_tmp(:,1))
+                eig_basis(:,j) = eig_basis_tmp(:,1)
+             enddo
+             deallocate(eig_basis_tmp)
+          endif
           call delete_Hv_sector_nonsu2()
 #ifdef _MPI
           if(MpiStatus)call Bcast_MPI(MpiComm,eig_values)

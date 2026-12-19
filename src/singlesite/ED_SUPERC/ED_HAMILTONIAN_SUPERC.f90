@@ -4,139 +4,89 @@ MODULE ED_HAMILTONIAN_SUPERC
   USE ED_HAMILTONIAN_SUPERC_STORED_HxV
   USE ED_HAMILTONIAN_SUPERC_DIRECT_HxV
   !
-#ifdef _MPI
-  USE ED_MPI_SUPERC, only: open_superc_MPI,close_superc_MPI
-  USE ED_BLOCKS, only: block,build_block_permutation,scatter_fock_MPI
+  USE ED_MPI_SUPERC
   USE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV
+  USE ED_BLOCKS, only: block,build_block_permutation,fock_to_blocks
+#ifdef _MPI
+  USE ED_BLOCKS, only: scatter_fock_MPI
 #endif
   implicit none
   private
 
-  !>Build sparse hamiltonian of the sector
-  public  :: build_Hv_sector_superc
-  public  :: delete_Hv_sector_superc
-  public  :: vecDim_Hv_sector_superc
 
-
-  public :: tridiag_Hv_sector_superc
+  ! Hmat requests a dense Fock matrix. Otherwise bind the product on
+  ! active ranks. min_local defaults to one. layout returns [nl,active]
+  ! for MPI blocks and zero otherwise. Serial block products expose
+  ! the signed Fock indices until collective deletion.
+  public :: build_Hv_sector_superc,delete_Hv_sector_superc
+  public :: vecDim_Hv_sector_superc,tridiag_Hv_sector_superc
+  ! Serial FACTORIZED works in block order. Each entry gives the signed
+  ! one-based Fock index, valid from sector setup through deletion.
+  integer,allocatable,protected,public :: superc_permutation(:)
+  type(block),allocatable :: serial_blocks(:)
+  integer :: method
 #ifdef _MPI
-  ! The first active ranks solve the sector. The global communicator
-  ! stays available for eigenstate recovery and broadcasts.
-  integer,protected,public :: superc_comm=MPI_COMM_NULL
-  type(block),allocatable  :: blocks(:)
-  integer                  :: nl,nr
+  public :: superc_comm
 #endif
 
 contains
 
   subroutine build_Hv_sector_superc(isector,Hmat,min_local,layout)
-    ! Hmat requests the dense sector in Fock order. Otherwise use
-    ! serial stored/direct or the collective MPI block product.
-    ! min_local defaults to one. Infeasible sizes stop. Optional
-    ! layout returns [Nleft,active ranks] or zero for Fock vectors.
-    integer,optional,intent(in)        :: min_local
-    integer,optional,intent(out)       :: layout(2)
-    integer                            :: method,required,info(2)
-    integer                            :: isector !Index of the actual sector to be analyzed
-    complex(8),dimension(:,:),optional :: Hmat    !Dense matrix to store the sector Hamiltonian is dim < :f:var:`lanc_dim_threshold`
-    integer                            :: irank
-    integer                            :: i,j,Dim,DimEl
+    integer,intent(in)           :: isector
+    complex(8),optional          :: Hmat(:,:)
+    integer,optional,intent(in)  :: min_local
+    integer,optional,intent(out) :: layout(2)
+    integer                      :: required,info(2),nleft,nright
     !
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")&
-         "DEBUG build_Hv_sector_SUPERC: build H*v info. present(Hmat):"//str(present(Hmat))//&
-         ", using sparse H:"//str(ed_sparse_H)
-#endif
-    !
-    if(present(layout))layout = 0
     call build_sector(isector,Hsector)
+    Dim = Hsector%Dim
+    DimEl = Hsector%DimEl
     !
-    ! Dense requests retain the original Fock basis.
-    method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
+    method = superc_HxV_method(present(Hmat))
+    ! Set local bounds and reduce the solver communicator if needed.
+    required = 1
+    if(present(min_local))required = min_local
+    call open_superc_MPI(method,required,info)
+    if(present(layout))layout = info
+    !
+    ! Build the Hamiltonian and select the product on active ranks.
+    nullify(spHtimesV_cc)
 #ifdef _MPI
-    ! Only sectors previously routed to blocks may change backend.
-    if(.not.present(Hmat).and.MpiStatus)then
-       required = 1
-       if(present(min_local))required = min_local
-       select case(ed_hxv_method)
-       case("auto","factorized")
-          method = HXV_FACTORIZED
-       case("direct")
-          method = HXV_DIRECT
-       case("stored")
-          method = HXV_STORED
-       case default
-          error stop "build_Hv_sector_superc: invalid ed_hxv_method"
-       end select
-       if(method/=HXV_FACTORIZED)then
-          call open_superc_MPI(method,required,superc_comm)
-          return
-       endif
-       nullify(spHtimesV_cc)
-       call ed_buildH_factorized_superc(isector,blocks,nl,nr,superc_comm,required,info)
-       if(superc_comm/=MPI_COMM_NULL)spHtimesV_cc => factorizedMatVec_MPI_superc_main
-       if(present(layout))layout = info
-       return
-    endif
+    if(MpiStatus.and.superc_comm==MPI_COMM_NULL)return
 #endif
-    !
-    Dim    = Hsector%Dim
-    DimEl  = Hsector%DimEl
-    !
-    !#################################
-    !          MPI SETUP
-    !#################################
-    mpiAllThreads=.true.
-    MpiR = 0
-    ! if(ed_sparse_h .or. present(Hmat))then
-    !    MpiQ = DimEl/MpiSize
-    !    if(MpiRank==(MpiSize-1))MpiR=mod(DimEl,MpiSize)
-    ! else
-    MpiQ = Dim/MpiSize
-    if(MpiRank==(MpiSize-1))MpiR=mod(Dim,MpiSize)       
-    !endif
-    !
-    MpiIshift = MpiRank*mpiQ
-    MpiIstart = MpiRank*mpiQ + 1
-    MpiIend   = (MpiRank+1)*mpiQ + mpiR
-    !
-#ifdef _MPI
-#ifdef _DEBUG
-    if(MpiStatus.AND.ed_verbose>4)then
-       write(LOGfile,*)&
-            "         mpiRank,   mpi_Q,   mpi_R,   mpi_Istart,   mpi_Iend,   mpi_Iend-mpi_Istart"
-       do irank=0,MpiSize-1
-          call Barrier_MPI(MpiComm)
-          if(MpiRank==irank)then
-             write(LOGfile,*)MpiRank,MpiQ,MpiR,MpiIstart,MpiIend,MpiIend-MpiIstart+1
-          endif
-       enddo
-       call Barrier_MPI(MpiComm)
-    endif
-#endif
-#endif
-    !
-    !
-    !#################################
-    !          HxV SETUP
-    !#################################
-    if(present(Hmat))then
-       spHtimesV_cc => null()
-       call ed_buildh_superc_main(isector,Hmat)
-       return
-    endif
-    !
     select case(method)
+    case(HXV_DENSE)
+       call ed_buildh_superc_main(isector,Hmat)
     case(HXV_STORED)
-       spHtimesV_cc => spMatVec_superc_main
-       call ed_buildh_superc_main(isector)
-       !
-       !
-    case(HXV_DIRECT)
-#ifdef _DEBUG
-       if(ed_verbose>2)write(Logfile,"(A)")"DEBUG ed_build_Hv_sector SUPERC: direct H*v product, no further debug info..."
+#ifdef _MPI
+       if(phonon_sector)MpiStatus = .false.
 #endif
+       call ed_buildh_superc_main(isector)
+       spHtimesV_cc => spMatVec_superc_main
+#ifdef _MPI
+       if(MpiStatus)spHtimesV_cc => spMatVec_MPI_superc_main
+       if(phonon_sector)MpiStatus = .true.
+#endif
+    case(HXV_DIRECT)
        spHtimesV_cc => directMatVec_superc_main
+#ifdef _MPI
+       if(MpiStatus.and..not.phonon_sector)spHtimesV_cc => directMatVec_MPI_superc_main
+#endif
+    case(HXV_FACTORIZED)
+#ifdef _MPI
+       if(MpiStatus)then
+          call build_superc_factors_MPI(blocks,nl,nr)
+          spHtimesV_cc => factorizedMatVec_MPI_superc_main
+       else
+#endif
+          call ed_buildH_factorized_superc(isector,serial_blocks,nleft,nright)
+          call build_block_permutation(Hsector,serial_blocks,nleft,nright,superc_permutation)
+          spHtimesV_cc => factorizedMatVec_superc_main
+#ifdef _MPI
+       endif
+#endif
+    case default
+       error stop "build_Hv_sector_superc: invalid method"
     end select
     !
   end subroutine build_Hv_sector_superc
@@ -145,69 +95,41 @@ contains
 
 
 
-  
   subroutine delete_Hv_sector_superc()
-    !
-    ! Delete the all the memory used to construct the sector Hamiltonian and the corresponding matrix vector products.
-    ! The sector is deleted, all the dimensions and MPI splitting variables are reset to zero. All the sparse matrices are deallocated having gone out of scope. The abstract interface pointer :f:var:`spHtimesV_p` for the matrix-vector product is nullified. 
-    !
-    integer :: ierr
-    !
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")"DEBUG delete_Hv_sector_SUPERC: delete H*v info"
+    ! Release numerical storage before closing its communicator.
+    nullify(spHtimesV_cc)
+    select case(method)
+    case(HXV_STORED,HXV_DENSE)
+#ifdef _MPI
+       if(MpiStatus.and..not.phonon_sector)then
+          if(superc_comm/=MPI_COMM_NULL)call sp_delete_matrix(superc_comm,spH0)
+       else if(.not.MpiStatus.or.MpiMaster)then
 #endif
-    !
+          call sp_delete_matrix(spH0)
+          if(DimPh>1)then
+             call sp_delete_matrix(spH0e_eph)
+             call sp_delete_matrix(spH0_ph)
+             call sp_delete_matrix(spH0ph_eph)
+          endif
+#ifdef _MPI
+       endif
+#endif
+    case(HXV_FACTORIZED)
+       if(allocated(serial_blocks))then
+          deallocate(superc_permutation)
+          call ed_deleteH_factorized_superc(serial_blocks)
+#ifdef _MPI
+       else
+          if(superc_comm/=MPI_COMM_NULL)call delete_superc_factors_MPI()
+#endif
+       endif
+    end select
+    call close_superc_MPI()
     call delete_sector(Hsector)
-    Dim    = 0
-    DimEl  = 0
-#ifdef _MPI
-    if(MpiFock%parent/=MPI_COMM_NULL)then
-       call close_superc_MPI(superc_comm)
-       return
-    endif
-    if(allocated(blocks))then
-       nullify(spHtimesV_cc)
-       call ed_deleteH_factorized_superc(blocks,superc_comm)
-       return
-    else if(MpiStatus)then
-       call sp_delete_matrix(MpiComm,spH0)
-       !if(DimPh>1)call sp_delete_matrix(MpiComm,spH0e_eph)
-    else
-       call sp_delete_matrix(spH0)
-       !call sp_delete_matrix(spH0e_eph)
-    endif
-#else
-    call sp_delete_matrix(spH0)
-    if(DimPh>1)then
-       call sp_delete_matrix(spH0e_eph)
-       call sp_delete_matrix(spH0_ph)
-       call sp_delete_matrix(spH0ph_eph)
-    endif
-#endif
-    !
-    spHtimesV_cc => null()
-    !
-#ifdef _MPI
-    if(MpiStatus)then
-       MpiComm = MpiComm_Global
-       MpiSize = get_Size_MPI(MpiComm_Global)
-       MpiRank = get_Rank_MPI(MpiComm_Global)
-       mpiQ=0
-       mpiR=0
-       mpiIstart=0
-       mpiIend=0
-       mpiIshift=0
-    endif
-#endif
-    !
+    Dim = 0
+    DimEl = 0
   end subroutine delete_Hv_sector_superc
 
-
-
-
-
-
-  
 
   function vecDim_Hv_sector_superc(isector) result(vecDim)
     !
@@ -218,6 +140,10 @@ contains
     integer :: Dim
     !
 #ifdef _MPI
+    if(phonon_sector)then
+       vecDim = merge(getDim(isector),0,MpiMaster)
+       return
+    endif
     if(MpiFock%parent/=MPI_COMM_NULL)then
        if(Hsector%index/=isector)error stop "vecDim_Hv_sector_superc: wrong sector"
        vecDim = MpiFock%nlocal
@@ -284,8 +210,12 @@ contains
     !
     !
     if(norm2/=0d0)then
+       if(allocated(superc_permutation))then
+          allocate(vvloc(size(superc_permutation)))
+          call fock_to_blocks(superc_permutation,vvinit,vvloc)
+          call sp_lanc_tridiag(spHtimesV_cc,vvloc,alanc,blanc)
 #ifdef _MPI
-       if(MpiFock%parent/=MPI_COMM_NULL)then
+       else if(MpiFock%parent/=MPI_COMM_NULL)then
           if(superc_comm/=MPI_COMM_NULL)then
              allocate(vvloc(MpiFock%nlocal))
              call scatter_vector_MPI(superc_comm,vvinit,vvloc)
@@ -295,6 +225,10 @@ contains
              call bcast_MPI(MpiFock%parent,alanc)
              call bcast_MPI(MpiFock%parent,blanc)
           endif
+       else if(phonon_sector)then
+          if(MpiMaster)call sp_lanc_tridiag(spHtimesV_cc,vvinit,alanc,blanc)
+          call bcast_MPI(MpiComm,alanc)
+          call bcast_MPI(MpiComm,blanc)
        else if(MpiStatus)then
           ! vvinit is in the target sector's Fock basis on rank zero.
           if(superc_comm/=MPI_COMM_NULL)then
@@ -315,12 +249,10 @@ contains
              call bcast_MPI(MpiComm,alanc)
              call bcast_MPI(MpiComm,blanc)
           endif
+#endif
        else
           call sp_lanc_tridiag(spHtimesV_cc,vvinit,alanc,blanc)
        endif
-#else
-       call sp_lanc_tridiag(spHtimesV_cc,vvinit,alanc,blanc)
-#endif
     endif
     call delete_Hv_sector_superc()
   end subroutine tridiag_Hv_sector_superc

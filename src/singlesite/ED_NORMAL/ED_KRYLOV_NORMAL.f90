@@ -355,7 +355,15 @@ contains
        vin=0d0;vin(j)=1d0;Hv=0d0
        call spHtimesV_p(Dim,vin,Hv)
        do i=1,Dim
-          if(abs(Hv(i))>OpTol)call sp_insert_element(H,Hv(i),i,j)
+          if(abs(Hv(i))<=OpTol)cycle
+          if(allocated(normal_permutation))then
+             ! Undo the signed change of basis on both matrix indices.
+             associate(row=>normal_permutation(i),col=>normal_permutation(j))
+               call sp_insert_element(H,Hv(i)*sign(1,row)*sign(1,col),abs(row),abs(col))
+             end associate
+          else
+             call sp_insert_element(H,Hv(i),i,j)
+          endif
        enddo
     enddo
     deallocate(vin,Hv)

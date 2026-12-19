@@ -21,6 +21,11 @@ MODULE ED_HAMILTONIAN_NONSU2_FACTORIZED_HxV
   ! on every rank. Delete with the same blocks and optional comm.
   public :: ed_buildH_factorized_nonsu2
   public :: ed_deleteH_factorized_nonsu2
+#ifdef _MPI
+  ! On active ranks build and release only the numerical factors.
+  ! The caller owns the initialized block layout and communicator.
+  public :: build_nonsu2_factors_MPI,delete_nonsu2_factors_MPI
+#endif
   !
   ! Compute Hv from v in block order, left index fastest. Nloc is
   ! the full serial size or the local size on active MPI ranks.
@@ -47,25 +52,42 @@ contains
     if(present(comm))then
 #ifdef _MPI
        call open_blocks_MPI(blocks,nl,required,comm,layout)
-       if(comm==MPI_COMM_NULL)return
+       if(comm/=MPI_COMM_NULL)call build_nonsu2_factors_MPI(blocks,nl,nr)
+       return
 #else
        error stop "ed_buildH_factorized_nonsu2: MPI disabled"
 #endif
     endif
     !
+    call build_nonsu2_operators(blocks,nl,nr)
+    call init_factorized_HxV(blocks,is_complex)
+  end subroutine ed_buildH_factorized_nonsu2
+
+
+  subroutine build_nonsu2_operators(blocks,nl,nr)
+    type(block),intent(in) :: blocks(:)
+    integer,intent(in)     :: nl,nr
+    !
     call init_operators(blocks,Norb,ed_mode)
     call build_local_operators_nonsu2(blocks,nl,nr)
     call build_hybridization_operators_nonsu2(blocks,nl,nr)
     !
-#ifdef _MPI
-    if(present(comm))then
-       call init_factorized_HxV_MPI(blocks,is_complex)
-       return
-    endif
-#endif
-    call init_factorized_HxV(blocks,is_complex)
-  end subroutine ed_buildH_factorized_nonsu2
+  end subroutine build_nonsu2_operators
 
+#ifdef _MPI
+  subroutine build_nonsu2_factors_MPI(blocks,nl,nr)
+    type(block),intent(in) :: blocks(:)
+    integer,intent(in)     :: nl,nr
+    !
+    call build_nonsu2_operators(blocks,nl,nr)
+    call init_factorized_HxV_MPI(blocks,is_complex)
+  end subroutine build_nonsu2_factors_MPI
+
+  subroutine delete_nonsu2_factors_MPI()
+    call delete_factorized_HxV_MPI()
+    call delete_operators()
+  end subroutine delete_nonsu2_factors_MPI
+#endif
 
   subroutine ed_deleteH_factorized_nonsu2(blocks,comm)
     type(block),allocatable,intent(inout) :: blocks(:)
@@ -74,8 +96,7 @@ contains
     if(present(comm))then
 #ifdef _MPI
        if(comm/=MPI_COMM_NULL)then
-          call delete_factorized_HxV_MPI()
-          call delete_operators()
+          call delete_nonsu2_factors_MPI()
           call close_blocks_MPI(comm)
        endif
 #else

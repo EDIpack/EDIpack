@@ -6,11 +6,11 @@ MODULE ED_HAMILTONIAN_NORMAL
   USE ED_HAMILTONIAN_NORMAL_STORED_HxV
   USE ED_HAMILTONIAN_NORMAL_DIRECT_HxV
   !
-#ifdef _MPI
-  USE ED_MPI, only: delete_transpose_MPI
-  USE ED_MPI_NORMAL, only: open_normal_MPI,close_normal_MPI
-  USE ED_BLOCKS, only: block,build_block_permutation,scatter_fock_MPI
+  USE ED_MPI_NORMAL
   USE ED_HAMILTONIAN_NORMAL_FACTORIZED_HxV
+  USE ED_BLOCKS, only: block,build_block_permutation,fock_to_blocks
+#ifdef _MPI
+  USE ED_BLOCKS, only: scatter_fock_MPI
 #endif
   implicit none
   private
@@ -33,221 +33,64 @@ MODULE ED_HAMILTONIAN_NORMAL
 
 
 
-  ! Use a spatial cut for electronic MPI sectors with exchange,
-  ! pair hopping or general Coulomb terms. Dense requests and
-  ! orbital-resolved sectors retain the original Fock layout.
-  public :: use_normal_blocks
+  ! Serial FACTORIZED works in block order. Each entry gives the signed
+  ! one-based Fock index, valid from sector setup through deletion.
+  integer,allocatable,protected,public :: normal_permutation(:)
+  type(block),allocatable :: serial_blocks(:)
+  integer :: method
 #ifdef _MPI
-  ! The first active ranks solve the sector. The global communicator
-  ! stays available for eigenstate recovery and broadcasts.
-  integer,protected,public :: normal_comm=MPI_COMM_NULL
-  type(block),allocatable  :: blocks(:)
-  integer                  :: nl,nr
+  public :: normal_comm
 #endif
 
 contains
-
-  logical function use_normal_blocks() result(active)
-    active = .false.
-#ifdef _MPI
-    if(.not.MpiStatus.or..not.ed_total_ud.or.Nph/=0)return
-    active = allocated(coulomb_sundry)
-    if(Norb>1)active = active.or.any(Jx_internal/=0d0).or.any(Jp_internal/=0d0)
-#endif
-  end function use_normal_blocks
-
-
-
 
   !####################################################################
   !                 MAIN ROUTINES: BUILD/DELETE SECTOR
   !####################################################################
   subroutine build_Hv_sector_normal(isector,Hmat,min_local,layout)
+    ! Hmat requests the dense sector matrix in Fock order. Otherwise
+    ! bind the global product on active ranks. min_local defaults to
+    ! one and applies only to the nonlocal electronic MPI layouts.
+    ! layout returns [nl,active] for MPI blocks and zero otherwise.
+    ! Serial block products expose normal_permutation to the caller.
+    integer,intent(in)                 :: isector
     integer,optional,intent(in)        :: min_local
     integer,optional,intent(out)       :: layout(2)
-    integer                            :: method,required,info(2)
-    !
-    ! Builds the matrix-vector product :math:`H\times \vec{v}` in the current sector.
-    !
-    !   #. Building the sector through :f:func:`build_sector` for :f:var:`isector`
-    !   #. Retrieve all dimensions of the sectors, setup the MPI split in parallel mode.
-    !   #. If total sector dimension is < :f:var:`lanc_dim_threshold` then Hamiltonian is stored into dense matrix for Lapack diagonalization
-    !   #. For electronic MPI sectors with total Up/Dw and nonlocal
-    !      interactions in spin order, use ED_MPI_CUT and replicated
-    !      CSR factors for either value of ED_SPARSE_H.
-    !   #. Otherwise select the conventional product below.
-    !
-    !.. list-table:: Build Hamiltonian, :math:`H\times\vec{v}` products.
-    !    :widths: auto
-    !    :header-rows: 1
-    !    :stub-columns: 1
-    !
-    !    * - 
-    !      - :f:var:`ed_sparse_H` = :code:`T`
-    !      - :f:var:`ed_sparse_H` = :code:`F`
-    !
-    !    * - :f:var:`ed_total_ud` = :code:`T`
-    !      - | call :f:func:`ed_buildh_normal_main`
-    !        | serial: :f:func:`sphtimesv_p` :code:`=>` :f:func:`spmatvec_normal_main` 
-    !        | MPI:    :f:func:`sphtimesv_p` :code:`=>` :f:func:`spmatvec_mpi_normal_main`
-    !      - | serial: :f:func:`sphtimesv_p` :code:`=>` :f:func:`directmatvec_normal_main` 
-    !        | MPI:    :f:func:`sphtimesv_p` :code:`=>` :f:func:`directmatvec_mpi_normal_main`
-    !
-    !    * - :f:var:`ed_total_ud` = :code:`F`
-    !      - | call :f:func:`ed_buildh_normal_orbs`
-    !        | serial: :f:func:`sphtimesv_p` :code:`=>` :f:func:`spmatvec_normal_orbs` 
-    !        | MPI:    :f:func:`sphtimesv_p` :code:`=>` :f:func:`spmatvec_mpi_normal_orbs`
-    !      - | serial: :f:func:`sphtimesv_p` :code:`=>` :f:func:`directmatvec_normal_orbs` 
-    !        | MPI:    :f:func:`sphtimesv_p` :code:`=>` :f:func:`directmatvec_mpi_normal_orbs`
-    !
-    !
-    integer                            :: isector !Index of the actual sector to be analyzed
+    integer                            :: required,info(2),nleft,nright
 #ifdef _CMPLX_NORMAL
     complex(8),dimension(:,:),optional :: Hmat    !Dense matrix to store the sector Hamiltonian is dim < :f:var:`lanc_dim_threshold`
 #else
     real(8),dimension(:,:),optional    :: Hmat    !Dense matrix to store the sector Hamiltonian is dim < :f:var:`lanc_dim_threshold`
 #endif
-    integer                            :: SectorDim
-    integer                            :: irank,ierr
-    integer                            :: i,iup,idw
-    integer                            :: j,jup,jdw
     !
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")&
-         "DEBUG build_Hv_sector_NORMAL: build H*v info. present(Hmat):"//str(present(Hmat))//&
-         ", using sparse H:"//str(ed_sparse_H)
-#endif
-    !
-    if(present(layout))layout = 0
     call build_sector(isector,Hsector)
-    !
-    ! Dense requests retain the original Fock basis.
-    method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
-#ifdef _MPI
-    ! Only sectors previously routed to blocks may change backend.
-    if(.not.present(Hmat).and.use_normal_blocks())then
-       required = 1
-       if(present(min_local))required = min_local
-       select case(ed_hxv_method)
-       case("auto","factorized")
-          method = HXV_FACTORIZED
-       case("direct")
-          method = HXV_DIRECT
-       case("stored")
-          method = HXV_STORED
-       case default
-          error stop "build_Hv_sector_normal: invalid ed_hxv_method"
-       end select
-       if(method/=HXV_FACTORIZED)then
-          allocate(DimUps(Ns_Ud),DimDws(Ns_Ud))
-          Dim = Hsector%Dim
-          DimUp = Hsector%DimUp
-          DimDw = Hsector%DimDw
-          DimUps = Hsector%DimUps
-          DimDws = Hsector%DimDws
-          call open_normal_MPI(method,required,normal_comm)
-          return
-       endif
-       nullify(spHtimesV_p)
-       call ed_buildH_factorized_normal(isector,blocks,nl,nr,normal_comm,required,info)
-       if(normal_comm/=MPI_COMM_NULL)spHtimesV_p => factorizedMatVec_MPI_normal_main
-       if(present(layout))layout = info
-       return
-    endif
-#endif
-    !
-    !This is not really needed but it eases the writing:
-    allocate(DimUps(Ns_Ud))
-    allocate(DimDws(Ns_Ud))
+    allocate(DimUps(Ns_Ud),DimDws(Ns_Ud))
     Dim    = Hsector%Dim
     DimUp  = Hsector%DimUp
     DimDw  = Hsector%DimDw
     DimUps = Hsector%DimUps
     DimDws = Hsector%DimDws
     !
+    ! Dense and original Up/Dw products retain their Fock ordering.
+    method = normal_HxV_method(present(Hmat))
+    ! Set local bounds and reduce the solver communicator if needed.
+    required = 1
+    if(present(min_local))required = min_local
+    call open_normal_MPI(method,required,info)
+    if(present(layout))layout = info
     !
-    !#################################
-    !          MPI SETUP
-    !#################################
-    mpiAllThreads=.true.
-    !>PREAMBLE: check that split of the DW is performed with the minimum #cpu: no idle cpus allowed (with zero elements)
+    ! Build the Hamiltonian and select the product on active ranks.
+    nullify(spHtimesV_p)
 #ifdef _MPI
-    if(MpiStatus)then
-       if(DimDw < MpiSize)then
-          if(MpiMaster.AND.ed_verbose>4)write(*,*)"Reducing N_cpu to DimDw:",DimDw,MpiSize-DimDw
-          allocate(MpiMembers(0:DimDw-1))
-          forall(irank=0:DimDw-1)MpiMembers(irank)=irank       
-          call Mpi_Group_Incl(MpiGroup_Global,DimDw,MpiMembers,MpiGroup,ierr)
-          call Mpi_Comm_create(MpiComm_Global,MpiGroup,MpiComm,ierr)
-          deallocate(MpiMembers)
-          mpiAllThreads=.false.
-          call Barrier_MPI(MpiComm_Global)
-#ifdef _DEBUG
-          if(ed_verbose>4)then
-             if(MpiMaster)write(LOGfile,*)&
-                  "       mpiRank,   MpiComm, Comm_Global, Comm_World, Comm_Null, Undefined"
-             do i=0,MpiSize-1
-                call Barrier_MPI(MpiComm_Global)
-                if(MpiRank==i)write(*,*)i,MpiComm,MpiComm_Global,Mpi_Comm_World,Mpi_comm_null,Mpi_Undefined
-             enddo
-             call Barrier_MPI(MpiComm_Global)
-          endif
+    if(MpiStatus.and.normal_comm==MPI_COMM_NULL)return
 #endif
-       endif
-       if( MpiComm /= MPI_COMM_NULL )then
-          MpiRank = Get_Rank_MPI(MpiComm)
-          MpiSize = Get_Size_MPI(MpiComm)
-       endif
-    endif
-#endif
-    !
-    !Dw split:    
-    mpiQdw = DimDw/MpiSize
-    mpiRdw = mod(DimDw,MpiSize)
-    if(MpiRank < mod(DimDw,MpiSize))then
-       !Total split: split DW \times UP 
-       mpiRdw = 0
-       MpiQdw = MpiQdw+1
-    endif
-    !
-    !Total split: split DW \times UP
-    mpiQ = DimUp*mpiQdw
-    mpiR = DimUp*mpiRdw
-    mpiIstart = 1 + MpiRank*mpiQ+mpiR
-    mpiIend   = (MpiRank+1)*mpiQ+mpiR
-    mpiIshift = MpiRank*mpiQ+mpiR
-    !
-    !
-#ifdef _MPI
-#ifdef _DEBUG
-    if(MpiStatus.AND.ed_verbose>4.AND.(MpiComm/=Mpi_Comm_Null).AND.MpiSize>=1)then
-       if(MpiMaster)write(LOGfile,*)&
-            "         mpiRank,   mpi_Q,   mpi_R,      mpi_Qdw,      mpiR_dw,  mpi_Istart,  mpi_Iend,  Iend-Istart,  Comm, Comm_Global"
-       do irank=0,MpiSize-1
-          call Barrier_MPI(MpiComm)
-          if(MpiRank==irank)write(*,*)MpiRank,MpiQ,MpiR,mpiQdw,MpiRdw,MpiIstart,MpiIend,MpiIend-MpiIstart+1,MpiComm,MpiComm_Global
-       enddo
-       call Barrier_MPI(MpiComm)
-    endif
-#endif
-#endif
-    !
-    !
-    !#################################
-    !          HxV SETUP
-    !#################################
-    if(present(Hmat))then
-       if(ed_total_ud)then
-          spHtimesV_p => null()
-          call ed_buildh_normal_main(Hmat)          
-       else
-          spHtimesV_p => null()
-          call ed_buildh_normal_orbs(Hmat)
-       end if
-       return
-    endif
-    !
     select case(method)
+    case(HXV_DENSE)
+       if(ed_total_ud)then
+          call ed_buildh_normal_main(Hmat)
+       else
+          call ed_buildh_normal_orbs(Hmat)
+       endif
     case(HXV_STORED)
        if(ed_total_ud)then
           spHtimesV_p => spMatVec_normal_main
@@ -277,6 +120,21 @@ contains
           if(MpiStatus)spHtimesV_p => directMatVec_MPI_normal_orbs
 #endif
        endif
+    case(HXV_FACTORIZED)
+#ifdef _MPI
+       if(MpiStatus)then
+          call build_normal_factors_MPI(blocks,nl,nr)
+          spHtimesV_p => factorizedMatVec_MPI_normal_main
+       else
+#endif
+          call ed_buildH_factorized_normal(isector,serial_blocks,nleft,nright)
+          call build_block_permutation(Hsector,serial_blocks,nleft,nright,normal_permutation)
+          spHtimesV_p => factorizedMatVec_normal_main
+#ifdef _MPI
+       endif
+#endif
+    case default
+       error stop "build_Hv_sector_normal: invalid method"
     end select
     !
   end subroutine build_Hv_sector_normal
@@ -286,38 +144,41 @@ contains
 
 
   subroutine delete_Hv_sector_normal()
-    !
-    ! Delete the all the memory used to construct the sector Hamiltonian and the corresponding matrix vector products.
-    ! The sector is deleted, all the dimensions and MPI splitting variables are reset to zero. All the sparse matrices are deallocated having gone out of scope. The abstract interface pointer :f:var:`spHtimesV_p` for the matrix-vector product is nullified. 
-    !
-    integer :: iud,ierr,i
-    logical :: nonloc_condition
-    
-    nonloc_condition = (Norb>1 .AND. ( any((Jx_internal/=0d0)) .OR. any((Jp_internal/=0d0)) ) ) .OR. allocated(coulomb_sundry)
-    
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")"DEBUG delete_Hv_sector_NORMAL: delete H*v info"
-#endif
-    call delete_sector(Hsector)
+    ! Release numerical storage before closing its communicator.
+    nullify(spHtimesV_p)
+    select case(method)
+    case(HXV_STORED,HXV_DENSE)
 #ifdef _MPI
-    if(MpiFock%parent/=MPI_COMM_NULL)then
-       call close_normal_MPI(normal_comm)
-       return
-    endif
-    if(allocated(blocks))then
-       nullify(spHtimesV_p)
-       call ed_deleteH_factorized_normal(blocks,normal_comm)
-       return
-    endif
-    call delete_transpose_MPI()
+       if(.not.MpiStatus.or.normal_comm/=MPI_COMM_NULL)call delete_normal_matrices()
+#else
+       call delete_normal_matrices()
 #endif
-    deallocate(DimUps)
-    deallocate(DimDws)
-    Dim    = 0
-    DimUp  = 0
-    DimDw  = 0
+    case(HXV_FACTORIZED)
+       if(allocated(serial_blocks))then
+          deallocate(normal_permutation)
+          call ed_deleteH_factorized_normal(serial_blocks)
+#ifdef _MPI
+       else
+          if(normal_comm/=MPI_COMM_NULL)call delete_normal_factors_MPI()
+#endif
+       endif
+    end select
+    call close_normal_MPI()
+    call delete_sector(Hsector)
+    deallocate(DimUps,DimDws)
+    Dim = 0
+    DimUp = 0
+    DimDw = 0
+    iter = 0
+  end subroutine delete_Hv_sector_normal
+
+
+  subroutine delete_normal_matrices()
+    integer :: iud
+    logical :: nonloc_condition
     !
-    !There is no difference here between Mpi and serial version, as Local part was removed.
+    nonloc_condition = allocated(coulomb_sundry)
+    if(Norb>1)nonloc_condition = nonloc_condition.or.any(Jx_internal/=0d0).or.any(Jp_internal/=0d0)
 #ifdef _MPI
     if(MpiStatus)then
        call sp_delete_matrix(MpiComm,spH0d)
@@ -342,29 +203,8 @@ contains
        call sp_delete_matrix(spH0ph_eph)
     endif
     !
-    spHtimesV_p => null()
-    !
-#ifdef _MPI
-    if(MpiStatus)then
-       if(MpiGroup/=Mpi_Group_Null)call Mpi_Group_free(MpiGroup,ierr)
-       if(MpiComm/=Mpi_Comm_Null.AND.MpiComm/=Mpi_Comm_World)call Mpi_Comm_Free(MpiComm,ierr)
-       MpiComm = MpiComm_Global
-       MpiSize = get_Size_MPI(MpiComm_Global)
-       MpiRank = get_Rank_MPI(MpiComm_Global)
-       mpiQup=0
-       mpiRup=0
-       mpiQdw=0
-       mpiRdw=0
-       mpiQ=0
-       mpiR=0
-       mpiIstart=0
-       mpiIend=0
-       mpiIshift=0
-    endif
-#endif
-    iter=0
-    !
-  end subroutine delete_Hv_sector_normal
+  end subroutine delete_normal_matrices
+
 
 
 
@@ -455,9 +295,13 @@ contains
     alanc = 0d0
     blanc = 0d0
     if(norm2/=0d0)then
+       if(allocated(normal_permutation))then
+          allocate(vvloc(size(normal_permutation)))
+          call fock_to_blocks(normal_permutation,vvinit,vvloc)
+          call sp_lanc_tridiag(spHtimesV_p,vvloc,alanc,blanc)
 #ifdef _MPI
        ! Convert from Fock order only on the active communicator.
-       if(MpiFock%parent/=MPI_COMM_NULL)then
+       else if(MpiFock%parent/=MPI_COMM_NULL)then
           if(normal_comm/=MPI_COMM_NULL)then
              allocate(vvloc(MpiFock%nlocal))
              call scatter_vector_MPI(normal_comm,vvinit,vvloc)
@@ -492,12 +336,10 @@ contains
           allocate(vvloc(vecDim))
           call scatter_vector_MPI(MpiComm,vvinit,vvloc)
           call sp_lanc_tridiag(MpiComm,spHtimesV_p,vvloc,alanc,blanc)
+#endif
        else
           call sp_lanc_tridiag(spHtimesV_p,vvinit,alanc,blanc)
        endif
-#else
-       call sp_lanc_tridiag(spHtimesV_p,vvinit,alanc,blanc)
-#endif
     endif
     call delete_Hv_sector_normal()
   end subroutine tridiag_Hv_sector_normal

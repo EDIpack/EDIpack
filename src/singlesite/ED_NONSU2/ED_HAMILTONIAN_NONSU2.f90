@@ -4,217 +4,125 @@ MODULE ED_HAMILTONIAN_NONSU2
   USE ED_HAMILTONIAN_NONSU2_STORED_HxV
   USE ED_HAMILTONIAN_NONSU2_DIRECT_HxV
   !
-#ifdef _MPI
-  USE ED_MPI_NONSU2, only: open_nonsu2_MPI,close_nonsu2_MPI
-  USE ED_BLOCKS, only: block,build_block_permutation,scatter_fock_MPI
+  USE ED_MPI_NONSU2
   USE ED_HAMILTONIAN_NONSU2_FACTORIZED_HxV
+  USE ED_BLOCKS, only: block,build_block_permutation,fock_to_blocks
+#ifdef _MPI
+  USE ED_BLOCKS, only: scatter_fock_MPI
 #endif
   implicit none
   private
 
-  ! Hmat requests the dense Fock matrix. MPI block products return
-  ! optional layout(2) = [left levels, active ranks].
-  ! min_local defaults to one coefficient per active rank. Stop if
-  ! no such distribution exists. Only nonsu2_comm ranks call H*v,
-  ! with vecDim local entries (zero on excluded ranks).
-  ! Omitting layout does not change the distribution. Serial,
-  ! dense and phonon sectors return layout=0. Delete collectively.
-  public  :: build_Hv_sector_nonsu2
-  public  :: delete_Hv_sector_nonsu2
-  public  :: vecDim_Hv_sector_nonsu2
 
-  !> Tridiag sparse Hamiltonian of the sector
-  public  :: tridiag_Hv_sector_nonsu2
+  ! Hmat requests a dense Fock matrix. Otherwise bind the product on
+  ! active ranks. min_local defaults to one. layout returns [nl,active]
+  ! for MPI blocks and zero otherwise. Serial block products expose
+  ! the signed Fock indices until collective deletion.
+  public :: build_Hv_sector_nonsu2,delete_Hv_sector_nonsu2
+  public :: vecDim_Hv_sector_nonsu2,tridiag_Hv_sector_nonsu2
+  ! Serial FACTORIZED works in block order. Each entry gives the signed
+  ! one-based Fock index, valid from sector setup through deletion.
+  integer,allocatable,protected,public :: nonsu2_permutation(:)
+  type(block),allocatable :: serial_blocks(:)
+  integer :: method
 #ifdef _MPI
-  ! The first active ranks solve the sector. The global communicator
-  ! stays available for eigenstate recovery and broadcasts.
-  integer,protected,public :: nonsu2_comm=MPI_COMM_NULL
-  type(block),allocatable  :: blocks(:)
-  integer                  :: nl,nr
-  logical                  :: phonon_sector=.false.
+  public :: nonsu2_comm
 #endif
 
 contains
 
   subroutine build_Hv_sector_nonsu2(isector,Hmat,min_local,layout)
-    integer,optional,intent(in)        :: min_local
-    integer,optional,intent(out)       :: layout(2)
-    integer                            :: method,required,info(2)
-    integer                            :: isector !Index of the actual sector to be analyzed
-    complex(8),dimension(:,:),optional :: Hmat    !Dense matrix to store the sector Hamiltonian is dim < :f:var:`lanc_dim_threshold`
-    integer                            :: SectorDim
-    integer                            :: irank
-    integer                            :: i,j,Dim
+    integer,intent(in)           :: isector
+    complex(8),optional          :: Hmat(:,:)
+    integer,optional,intent(in)  :: min_local
+    integer,optional,intent(out) :: layout(2)
+    integer                      :: required,info(2),nleft,nright
     !
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")&
-         "DEBUG build_Hv_sector_NONSU2: build H*v info. present(Hmat):"//str(present(Hmat))//&
-         ", using sparse H:"//str(ed_sparse_H)
-#endif
-    if(present(layout))layout = 0
     call build_sector(isector,Hsector)
+    Dim = Hsector%Dim
+    DimEl = Hsector%DimEl
     !
-    ! Dense requests retain the original Fock basis.
-    method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
+    method = nonsu2_HxV_method(present(Hmat))
+    ! Set local bounds and reduce the solver communicator if needed.
+    required = 1
+    if(present(min_local))required = min_local
+    call open_nonsu2_MPI(method,required,info)
+    if(present(layout))layout = info
+    !
+    ! Build the Hamiltonian and select the product on active ranks.
+    nullify(spHtimesV_cc)
 #ifdef _MPI
-    ! Only sectors previously routed to blocks may change backend.
-    if(.not.present(Hmat).and.MpiStatus.and.Nph==0)then
-       required = 1
-       if(present(min_local))required = min_local
-       select case(ed_hxv_method)
-       case("auto","factorized")
-          method = HXV_FACTORIZED
-       case("direct")
-          method = HXV_DIRECT
-       case("stored")
-          method = HXV_STORED
-       case default
-          error stop "build_Hv_sector_nonsu2: invalid ed_hxv_method"
-       end select
-       if(method/=HXV_FACTORIZED)then
-          call open_nonsu2_MPI(method,required,nonsu2_comm)
-          return
-       endif
-       nullify(spHtimesV_cc)
-       call ed_buildH_factorized_nonsu2(isector,blocks,nl,nr,nonsu2_comm,required,info)
-       if(nonsu2_comm/=MPI_COMM_NULL)spHtimesV_cc => factorizedMatVec_MPI_nonsu2_main
-       if(present(layout))layout = info
-       return
-    else if(MpiStatus.and..not.present(Hmat))then
-       ! Phonons have no electronic block layout. Keep the full
-       ! Fock vector on rank zero and use the serial kernels there.
-       phonon_sector = .true.
-       mpiAllThreads = MpiSize==1
-       nullify(spHtimesV_cc)
-       if(.not.MpiMaster)return
-       nonsu2_comm = MPI_COMM_SELF
-       MpiIshift = 0
-       MpiIstart = 1
-       MpiIend = Hsector%Dim
-       spHtimesV_cc => directMatVec_nonsu2_main
-       if(ed_sparse_H)then
-          MpiStatus = .false.
-          call ed_buildh_nonsu2_main(isector)
-          MpiStatus = .true.
-          spHtimesV_cc => spMatVec_nonsu2_main
-       endif
-       return
-    endif
+    if(MpiStatus.and.nonsu2_comm==MPI_COMM_NULL)return
 #endif
-    !
-    Dim    = Hsector%Dim
-    !
-    !#################################
-    !          MPI SETUP
-    !#################################
-    mpiAllThreads=.true.
-    MpiQ = Dim/MpiSize
-    MpiR = 0
-    if(MpiRank==(MpiSize-1))MpiR=mod(Dim,MpiSize)
-    !
-    MpiIshift = MpiRank*mpiQ
-    MpiIstart = MpiRank*mpiQ + 1
-    MpiIend   = (MpiRank+1)*mpiQ + mpiR
-    !
-#ifdef _MPI
-#ifdef _DEBUG
-    if(MpiStatus.AND.ed_verbose>4)then
-       write(LOGfile,*)&
-            "         mpiRank,   mpi_Q,   mpi_R,   mpi_Istart,   mpi_Iend,   mpi_Iend-mpi_Istart"
-       do irank=0,MpiSize-1
-          call Barrier_MPI(MpiComm)
-          if(MpiRank==irank)then
-             write(LOGfile,*)MpiRank,MpiQ,MpiR,MpiIstart,MpiIend,MpiIend-MpiIstart+1
-          endif
-       enddo
-       call Barrier_MPI(MpiComm)
-    endif
-#endif
-#endif
-    !
-    !
-    !
-    !
-    !#################################
-    !          HxV SETUP
-    !#################################
-    if(present(Hmat))then
-       spHtimesV_cc => null()
-       call ed_buildh_nonsu2_main(isector,Hmat)
-       return
-    endif
-    !
     select case(method)
+    case(HXV_DENSE)
+       call ed_buildh_nonsu2_main(isector,Hmat)
     case(HXV_STORED)
-       spHtimesV_cc => spMatVec_nonsu2_main
-       call ed_buildh_nonsu2_main(isector)
-       !
-       !
-    case(HXV_DIRECT)
-#ifdef _DEBUG
-       if(ed_verbose>2)write(Logfile,"(A)")"DEBUG ed_build_Hv_sector NONSU2: direct H*v product, no further debug info..."
+#ifdef _MPI
+       if(phonon_sector)MpiStatus = .false.
 #endif
+       call ed_buildh_nonsu2_main(isector)
+       spHtimesV_cc => spMatVec_nonsu2_main
+#ifdef _MPI
+       if(MpiStatus)spHtimesV_cc => spMatVec_MPI_nonsu2_main
+       if(phonon_sector)MpiStatus = .true.
+#endif
+    case(HXV_DIRECT)
        spHtimesV_cc => directMatVec_nonsu2_main
+#ifdef _MPI
+       if(MpiStatus.and..not.phonon_sector)spHtimesV_cc => directMatVec_MPI_nonsu2_main
+#endif
+    case(HXV_FACTORIZED)
+#ifdef _MPI
+       if(MpiStatus)then
+          call build_nonsu2_factors_MPI(blocks,nl,nr)
+          spHtimesV_cc => factorizedMatVec_MPI_nonsu2_main
+       else
+#endif
+          call ed_buildH_factorized_nonsu2(isector,serial_blocks,nleft,nright)
+          call build_block_permutation(Hsector,serial_blocks,nleft,nright,nonsu2_permutation)
+          spHtimesV_cc => factorizedMatVec_nonsu2_main
+#ifdef _MPI
+       endif
+#endif
+    case default
+       error stop "build_Hv_sector_nonsu2: invalid method"
     end select
     !
   end subroutine build_Hv_sector_nonsu2
 
 
 
-  
+
 
   subroutine delete_Hv_sector_nonsu2()
-    !
-    ! Delete the all the memory used to construct the sector Hamiltonian and the corresponding matrix vector products.
-    ! The sector is deleted, all the dimensions and MPI splitting variables are reset to zero. All the sparse matrices are deallocated having gone out of scope. The abstract interface pointer :f:var:`spHtimesV_p` for the matrix-vector product is nullified. 
-    !
-    integer :: ierr
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")"DEBUG delete_Hv_sector_NONSU2: delete H*v info"
+    ! Release numerical storage before closing its communicator.
+    nullify(spHtimesV_cc)
+    select case(method)
+    case(HXV_STORED,HXV_DENSE)
+#ifdef _MPI
+       if(MpiStatus.and..not.phonon_sector)then
+          if(nonsu2_comm/=MPI_COMM_NULL)call sp_delete_matrix(nonsu2_comm,spH0)
+       else if(.not.MpiStatus.or.MpiMaster)then
 #endif
-    !
+          call sp_delete_matrix(spH0)
+#ifdef _MPI
+       endif
+#endif
+    case(HXV_FACTORIZED)
+       if(allocated(serial_blocks))then
+          deallocate(nonsu2_permutation)
+          call ed_deleteH_factorized_nonsu2(serial_blocks)
+#ifdef _MPI
+       else
+          if(nonsu2_comm/=MPI_COMM_NULL)call delete_nonsu2_factors_MPI()
+#endif
+       endif
+    end select
+    call close_nonsu2_MPI()
     call delete_sector(Hsector)
     Dim = 0
-#ifdef _MPI
-    if(phonon_sector)then
-       if(MpiMaster.and.ed_sparse_H)call sp_delete_matrix(spH0)
-       nullify(spHtimesV_cc)
-       nonsu2_comm = MPI_COMM_NULL
-       phonon_sector = .false.
-       return
-    endif
-    if(MpiFock%parent/=MPI_COMM_NULL)then
-       call close_nonsu2_MPI(nonsu2_comm)
-       return
-    endif
-    if(allocated(blocks))then
-       nullify(spHtimesV_cc)
-       call ed_deleteH_factorized_nonsu2(blocks,nonsu2_comm)
-       return
-    else if(MpiStatus)then
-       call sp_delete_matrix(MpiComm,spH0)
-    else
-       call sp_delete_matrix(spH0)
-    endif
-#else
-    call sp_delete_matrix(spH0)
-#endif
-    !
-    spHtimesV_cc => null()
-    !
-#ifdef _MPI
-    if(MpiStatus)then
-       MpiComm = MpiComm_Global
-       MpiSize = get_Size_MPI(MpiComm_Global)
-       MpiRank = get_Rank_MPI(MpiComm_Global)
-       mpiQ=0
-       mpiR=0
-       mpiIstart=0
-       mpiIend=0
-       mpiIshift=0
-    endif
-#endif
-    !
+    DimEl = 0
   end subroutine delete_Hv_sector_nonsu2
 
 
@@ -295,8 +203,12 @@ contains
     alanc = 0d0
     blanc = 0d0
     if(norm2/=0d0)then
+       if(allocated(nonsu2_permutation))then
+          allocate(vvloc(size(nonsu2_permutation)))
+          call fock_to_blocks(nonsu2_permutation,vvinit,vvloc)
+          call sp_lanc_tridiag(spHtimesV_cc,vvloc,alanc,blanc)
 #ifdef _MPI
-       if(MpiFock%parent/=MPI_COMM_NULL)then
+       else if(MpiFock%parent/=MPI_COMM_NULL)then
           if(nonsu2_comm/=MPI_COMM_NULL)then
              allocate(vvloc(MpiFock%nlocal))
              call scatter_vector_MPI(nonsu2_comm,vvinit,vvloc)
@@ -330,12 +242,10 @@ contains
           if(MpiMaster)call sp_lanc_tridiag(spHtimesV_cc,vvinit,alanc,blanc)
           call bcast_MPI(MpiComm,alanc)
           call bcast_MPI(MpiComm,blanc)
+#endif
        else
           call sp_lanc_tridiag(spHtimesV_cc,vvinit,alanc,blanc)
        endif
-#else
-       call sp_lanc_tridiag(spHtimesV_cc,vvinit,alanc,blanc)
-#endif
     endif
     call delete_Hv_sector_nonsu2()
   end subroutine tridiag_Hv_sector_nonsu2

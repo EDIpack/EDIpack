@@ -1,32 +1,104 @@
 MODULE ED_MPI_SUPERC
-#ifdef _MPI
   USE ED_HAMILTONIAN_SUPERC_COMMON
-  USE ED_HAMILTONIAN_SUPERC_DIRECT_HxV, only: directMatVec_MPI_superc_main
-  USE ED_HAMILTONIAN_SUPERC_STORED_HxV, only: spMatVec_MPI_superc_main,ed_buildH_superc_main
+#ifdef _MPI
   USE ED_MPI, only: open_fock_MPI,close_fock_MPI
+  USE ED_BLOCKS, only: block,build_blocks,open_blocks_MPI,close_blocks_MPI,delete_blocks
+#endif
   implicit none
   private
+  integer,parameter,public :: HXV_DENSE=0
+  public :: superc_HxV_method
   !
-  ! Bind the electronic Fock product on the first active solver ranks.
-  ! Each owns at least required coefficients. Excluded ranks return
-  ! MPI_COMM_NULL, zero local length and a null callback. Close on all
-  ! ranks to restore the parent before collecting the eigenvectors.
+  ! Open collectively after build_sector. The minimum local length
+  ! required applies to electronic MPI products. layout returns
+  ! [nl,active] for MPI blocks and zero otherwise. Excluded ranks
+  ! receive MPI_COMM_NULL. Close collectively after product cleanup.
   public :: open_superc_MPI,close_superc_MPI
+#ifdef _MPI
+  integer,protected,public :: superc_comm=MPI_COMM_NULL
+  type(block),allocatable,protected,public :: blocks(:)
+  integer,protected,public :: nl,nr
+  logical,protected,public :: phonon_sector=.false.
+#endif
 
 contains
 
-  subroutine open_superc_MPI(method,required,comm)
-    integer,intent(in)  :: method,required
-    integer,intent(out) :: comm
-    integer             :: isector
+  ! Dense matrices retain Fock order. Serial auto and phonon sectors
+  ! follow ed_sparse_H. Electronic MPI auto uses block factorization.
+  integer function superc_HxV_method(dense) result(method)
+    logical,intent(in) :: dense
     !
-    if(.not.Hsector%status.or.DimPh/=1)error stop "open_superc_MPI: invalid sector"
-    isector = Hsector%index
+    method = HXV_DENSE
+    if(dense)return
+    method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
+    if(Nph/=0)return
+    select case(ed_hxv_method)
+    case("auto")
+       if(MpiStatus)method = HXV_FACTORIZED
+    case("factorized")
+       method = HXV_FACTORIZED
+    case("direct")
+       method = HXV_DIRECT
+    case("stored")
+       method = HXV_STORED
+    case default
+       error stop "superc_HxV_method: invalid ed_hxv_method"
+    end select
+  end function superc_HxV_method
+
+
+  subroutine open_superc_MPI(method,required,layout)
+    integer,intent(in)  :: method,required
+    integer,intent(out) :: layout(2)
+    !
+    layout = 0
+    mpiAllThreads = .true.
+#ifdef _MPI
+    superc_comm = MpiComm
+    if(MpiStatus.and.method/=HXV_DENSE)then
+       if(Nph/=0)then
+          ! The serial phonon kernel owns the full vector on rank zero.
+          phonon_sector = .true.
+          mpiAllThreads = MpiSize==1
+          superc_comm = merge(MPI_COMM_SELF,MPI_COMM_NULL,MpiMaster)
+          MpiQ = merge(Dim,0,MpiMaster)
+          MpiR = 0
+          MpiIshift = 0
+          MpiIstart = 1
+          MpiIend = MpiQ
+       else if(method==HXV_FACTORIZED)then
+          call get_cut(nl,nr)
+          call build_blocks(Hsector%index,nl,nr,blocks)
+          call open_blocks_MPI(blocks,nl,required,superc_comm,layout)
+       else
+          call split_fock_MPI(required,superc_comm)
+       endif
+    else
+#endif
+       ! Serial vectors and dense Fock rows use the original bounds.
+       MpiQ = Dim/MpiSize
+       MpiR = 0
+       if(MpiRank==MpiSize-1)MpiR = mod(Dim,MpiSize)
+       MpiIshift = MpiRank*MpiQ
+       MpiIstart = MpiIshift+1
+       MpiIend = MpiIshift+MpiQ+MpiR
+#ifdef _MPI
+    endif
+#ifdef _DEBUG
+    if(MpiStatus.and.ed_verbose>4)call print_superc_MPI()
+#endif
+#endif
+  end subroutine open_superc_MPI
+
+#ifdef _MPI
+  subroutine split_fock_MPI(required,comm)
+    integer,intent(in)  :: required
+    integer,intent(out) :: comm
+    !
     ! A Fock row is indivisible. No signed block permutation is needed.
     call open_fock_MPI(MpiFock,MpiComm,Hsector%Dim,1,required,.true.)
     comm = MpiFock%comm
     mpiAllThreads = comm==MpiFock%parent
-    nullify(spHtimesV_cc)
     MpiComm = comm
     if(comm==MPI_COMM_NULL)return
     !
@@ -37,39 +109,39 @@ contains
     MpiIshift = MpiFock%shift
     MpiIstart = MpiIshift+1
     MpiIend = MpiIshift+MpiQ
-    !
-    select case(method)
-    case(HXV_DIRECT)
-       spHtimesV_cc => directMatVec_MPI_superc_main
-    case(HXV_STORED)
-       call ed_buildh_superc_main(isector)
-       spHtimesV_cc => spMatVec_MPI_superc_main
-    case default
-       error stop "open_superc_MPI: invalid method"
-    end select
-  end subroutine open_superc_MPI
+  end subroutine split_fock_MPI
 
-
-  subroutine close_superc_MPI(comm)
-    integer,intent(inout) :: comm
-    !
-    if(associated(spHtimesV_cc,spMatVec_MPI_superc_main))then
-       call sp_delete_matrix(comm,spH0)
+#ifdef _DEBUG
+  subroutine print_superc_MPI()
+    if(superc_comm==MPI_COMM_NULL)return
+    if(allocated(blocks))then
+       write(LOGfile,*) "SUPERC blocks: rank, nl, nr, local size",MpiRank,nl,nr,mpiVecDim
+    else
+       write(LOGfile,*) "SUPERC Fock: rank, first, last, local size",MpiRank,MpiIstart,MpiIend,MpiQ+MpiR
     endif
-    nullify(spHtimesV_cc)
-    DimEl = 0
-    Dim = 0
-    !
-    MpiComm = MpiFock%parent
-    MpiSize = get_size_MPI(MpiComm)
-    call close_fock_MPI(MpiFock)
-    comm = MPI_COMM_NULL
-    mpiAllThreads = .true.
+  end subroutine print_superc_MPI
+#endif
+#endif
+
+  subroutine close_superc_MPI()
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    if(allocated(blocks))then
+       if(superc_comm/=MPI_COMM_NULL)call close_blocks_MPI(superc_comm)
+       call delete_blocks(blocks)
+    else if(MpiFock%parent/=MPI_COMM_NULL)then
+       MpiComm = MpiFock%parent
+       MpiSize = get_size_MPI(MpiComm)
+       call close_fock_MPI(MpiFock)
+       mpiAllThreads = .true.
+    endif
+    phonon_sector = .false.
+    superc_comm = MPI_COMM_NULL
     MpiQ = 0
     MpiR = 0
     MpiIstart = 0
     MpiIend = 0
     MpiIshift = 0
-  end subroutine close_superc_MPI
 #endif
+  end subroutine close_superc_MPI
 END MODULE ED_MPI_SUPERC

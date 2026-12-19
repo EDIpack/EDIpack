@@ -256,11 +256,11 @@ MODULE ED_INPUT_VARS
   !If :code:`T` then :f:var:`lanc_nstates_total` must be greater than 1.
   ! :Default ed_finite_temp:`F`
   !
-  ! Electronic MPI sectors eligible for factorization only. Keep the
-  ! existing spin/orbital paths and ED_SPARSE_H elsewhere.
+  ! Explicit electronic products work in serial and MPI. Serial auto
+  ! and the original NORMAL Up/Dw paths follow ED_SPARSE_H.
   character(len=16)    :: ed_hxv_method="auto"
-  character(len=16)    :: ed_mpi_cut="balanced" ! MPI electronic cut
-  !Flag to set the MPI entanglement cut mode
+  character(len=16)    :: ed_mpi_cut="balanced" ! electronic block cut
+  !Flag to set the block entanglement cut mode
   ! * :code:`balanced` : cut is set at a position separating N_L=imp+bath1 and N_R=bath2 so that N_L ~ N_R
   ! * :code:`imp_bath` : cut separates impurity and bath
   ! :Default ed_mode:`balanced`
@@ -664,8 +664,8 @@ contains
     call parse_input_variable(ed_sectors,"ED_SECTORS",INPUTunit,default=.false.,comment="flag to reduce sector scan for the spectrum to specific sectors +/- ed_sectors_shift.")
     call parse_input_variable(ed_sectors_shift,"ED_SECTORS_SHIFT",INPUTunit,1,comment="shift to ed_sectors")
     call parse_input_variable(ed_hxv_method,"ED_HXV_METHOD",INPUTunit,default="auto",&
-         comment="Electronic MPI product in eligible sectors (auto, direct, stored, factorized)")
-    call parse_input_variable(ed_mpi_cut,"ED_MPI_CUT",INPUTunit,default="balanced",comment="Electronic MPI bipartition: imp_bath or balanced")
+         comment="Electronic product in eligible sectors (auto, direct, stored, factorized)")
+    call parse_input_variable(ed_mpi_cut,"ED_MPI_CUT",INPUTunit,default="balanced",comment="Electronic block bipartition: imp_bath or balanced")
     call parse_input_variable(ed_sparse_H,"ED_SPARSE_H",INPUTunit,default=.true.,comment="flag to select  storage of sparse matrix H (mem--, cpu++) if TRUE, or direct on-the-fly H*v product (mem++, cpu--) if FALSE ")
     !
     !

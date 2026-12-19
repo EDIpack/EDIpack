@@ -1,3 +1,4 @@
+  ! Apply H(i,j) from the initial state j to the final state i.
   do iph=1,DimPh
      do jdw=1,DimDw
         do jup=1,DimUp
@@ -21,8 +22,7 @@
                     i    = iup + (idw-1)*DimUp + (iph-1)*DimUp*DimDw
                     htmp = (impHloc(1,1,iorb,jorb)+mfHloc(1,1,iorb,jorb))*sg1*sg2
                     !
-                    Hv(j) = Hv(j) + htmp*vin(i)
-                    ! Hv(i) = Hv(i) + htmp*vin(j)
+                    Hv(i) = Hv(i) + htmp*vin(j)
                     !
                  endif
               enddo
@@ -49,8 +49,7 @@
                           i    = iup + (idw-1)*DimUp + (iph-1)*DimUp*DimDw
                           htmp = hbath_tmp(1,1,iorb,jorb,kp)*sg1*sg2
                           !
-                          Hv(j) = Hv(j) + htmp*vin(i)
-                          ! Hv(i) = Hv(i) + htmp*vin(j)
+                          Hv(i) = Hv(i) + htmp*vin(j)
                           !
                        endif
                     enddo
@@ -73,8 +72,7 @@
                     i    = iup + (idw-1)*DimUp + (iph-1)*DimUp*DimDw
                     htmp = diag_hybr(1,iorb,kp)*sg1*sg2
                     !
-                    Hv(j) = Hv(j) + htmp*vin(i)
-                    ! Hv(i) = Hv(i) + htmp*vin(j)
+                    Hv(i) = Hv(i) + htmp*vin(j)
                     !
                  endif
                  !
@@ -87,8 +85,7 @@
                     i   = iup + (idw-1)*DimUp + (iph-1)*DimUp*DimDw
                     htmp = diag_hybr(1,iorb,kp)*sg1*sg2
                     !
-                    Hv(j) = Hv(j) + htmp*vin(i)
-                    ! Hv(i) = Hv(i) + htmp*vin(j)
+                    Hv(i) = Hv(i) + htmp*vin(j)
                     !
                  endif
               enddo
@@ -110,12 +107,10 @@
                        i   = iup + (idw-1)*DimUp + (iph-1)*DimUp*DimDw
                        !
                        htmp = one*exc_field(1)*sg1*sg2
-                       Hv(j) = Hv(j) + htmp*vin(i)
-                       ! Hv(i) = Hv(i) + htmp*vin(j)
+                       Hv(i) = Hv(i) + htmp*vin(j)
                        !
                        htmp = one*exc_field(4)*sg1*sg2
-                       Hv(j) = Hv(j) + htmp*vin(i)
-                       ! Hv(i) = Hv(i) + htmp*vin(j)
+                       Hv(i) = Hv(i) + htmp*vin(j)
                     endif
                  enddo
               enddo

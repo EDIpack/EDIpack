@@ -356,7 +356,7 @@ contains
           Hbath_tmp(:,:,:,:,ibath) = build_Hgeneral(dmft_bath%item(ibath)%lambda)
           do ispin=1,Nspin
              do iorb=1,Norb
-                diag_hybr(ispin,iorb,ibath)=one*dmft_bath%item(ibath)%vg(iorb+(ispin-1)*Nspin)!(ispin)
+                diag_hybr(ispin,iorb,ibath)=one*dmft_bath%item(ibath)%vg(iorb+Norb*(ispin-1))
                 bath_diag(ispin,iorb,ibath)=Hbath_tmp(ispin,ispin,iorb,iorb,ibath)
              enddo
           enddo

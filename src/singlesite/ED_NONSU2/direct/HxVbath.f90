@@ -42,7 +42,7 @@
                  call cdg(ialfa,k1,k2,sg2)
                  i_el = binary_search(Hsector%H(1)%map,k2)
                  i = i_el + (iph-1)*DimEl
-                 htmp = hbath_tmp(1,1,iorb,jorb,kp)*sg1*sg2
+                 htmp = conjg(hbath_tmp(1,1,iorb,jorb,kp))*sg1*sg2
                  !
                  hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
                  !
@@ -58,7 +58,7 @@
                  call cdg(ialfa,k1,k2,sg2)
                  i_el = binary_search(Hsector%H(1)%map,k2)
                  i = i_el + (iph-1)*DimEl
-                 htmp = hbath_tmp(Nspin,Nspin,iorb,jorb,kp)*sg1*sg2
+                 htmp = conjg(hbath_tmp(Nspin,Nspin,iorb,jorb,kp))*sg1*sg2
                  !
                  hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
                  !
@@ -83,7 +83,7 @@
                     call cdg(ialfa,k1,k2,sg2)
                     i_el = binary_search(Hsector%H(1)%map,k2)
                     i = i_el + (iph-1)*DimEl
-                    htmp = hbath_tmp(ispin,jspin,iorb,jorb,kp)*sg1*sg2
+                    htmp = conjg(hbath_tmp(ispin,jspin,iorb,jorb,kp))*sg1*sg2
                     !
                     hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
                     !
