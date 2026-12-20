@@ -6,10 +6,8 @@ MODULE ED_HAMILTONIAN_SUPERC
   !
   USE ED_MPI_SUPERC
   USE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV
-  USE ED_BLOCKS, only: block,build_block_permutation,fock_to_blocks
-  USE ED_BLOCKS, only: scatter_fock_MPI
-  USE ED_OPERATORS, only: profile_sector_storage
-  USE ED_FACTORIZED_HxV, only: coupling
+  USE ED_BLOCKS
+  USE ED_OPERATORS
   USE ED_PROFILING
   implicit none
   private

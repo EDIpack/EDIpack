@@ -47,8 +47,6 @@ program factorized_nonsu2
   Nspin = 2
   Nnambu = 1
   MpiStatus = .false.
-  MpiIshift = 0
-  MpiIstart = 1
   allocate(impHloc(2,2,2,2),spin_field(2,3),mfHloc(2,2,2,2))
   allocate(Uloc_internal(2),Ust_internal(2,2),Jh_internal(2,2),Jx_internal(2,2),Jp_internal(2,2))
   xmu = 0.13d0
@@ -83,6 +81,10 @@ program factorized_nonsu2
         getN(isector) = isector-1
         n = get_normal_sector_dimension(2*Ns,isector-1)
         getDim(isector) = n
+        ! MPI teardown clears the row range after each sector.
+        ! Restore all serial rows for the STORED reference.
+        MpiIshift = 0
+        MpiIstart = 1
         MpiIend = n
         call build_sector(isector,Hsector)
         a = isector

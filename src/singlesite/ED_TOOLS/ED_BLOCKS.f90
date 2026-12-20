@@ -1,16 +1,14 @@
 MODULE ED_BLOCKS
   !:synopsis: Electronic sector decomposition across a contiguous cut.
   !
-  USE ED_INPUT_VARS,  only: ed_mode,Nph,Norb,ed_total_ud
-  USE ED_VARS_GLOBAL, only: sector,sector_map,Ns,Ns_ud,Ns_orb,getSz,getN,getDim
-  USE ED_AUX_FUNX,    only: binary_search
-  USE ED_SECTOR,      only: map_allocate,map_deallocate,get_Nup,get_Ndw
-  USE ED_SETUP,       only: binomial => get_normal_sector_dimension
+  USE ED_INPUT_VARS
+  USE ED_VARS_GLOBAL, parent=>mpiBlockParent
+  USE ED_AUX_FUNX
+  USE ED_SECTOR
+  USE ED_SETUP, binomial=>get_normal_sector_dimension
   USE ED_PROFILING
   USE MPI
-  USE ED_MPI, only: local_extent_MPI,delete_transpose_MPI
-  USE ED_VARS_GLOBAL, only: parent=>mpiBlockParent,mpiVecDim,mpiDimLeft,mpiDimRight,&
-       mpiDim,mpiDimT,mpiOffset,mpiNactive,mpiBlockComm
+  USE ED_MPI
   implicit none
   private
   !
@@ -28,16 +26,15 @@ MODULE ED_BLOCKS
   end type block
   !
   interface fock_to_blocks
-  module procedure pack_d,pack_c
+     module procedure pack_d,pack_c
   end interface
   !
   interface blocks_to_fock
-    module procedure unpack_d,unpack_c
+     module procedure unpack_d,unpack_c
   end interface
   !
   ! mpiVecDim and offsets refer to one electronic slice. Transfers
   ! concatenate Nph+1 slices on each rank, phonon index slowest.
-  ! Distribution and communication of electronic blocks.
   !
   integer             :: nproc=0
   integer             :: rank_id
@@ -62,21 +59,25 @@ MODULE ED_BLOCKS
   end interface
 
 
-
-  ! Build or replace blocks(:) for an initialized global sector.
+  ! Build replicated electronic blocks for sector isector.
+  ! Nleft includes the impurity and Nleft+Nright must equal Ns.
+  ! Invalid cuts, charges or dimensions stop before using the maps.
   public :: build_blocks
   ! Release all maps and blocks. Safe on an unallocated array.
   public :: delete_blocks
   ! Return the one-based index of Qleft(2), or zero if absent.
   public :: get_block_index
-  ! Build signed Fock indices for consecutive block coefficients.
+  ! Return perm(basis%Dim) in block order, oscillator index last.
+  ! abs(perm(i)) is the Fock index and its sign is the fermion parity.
   public :: build_block_permutation
   ! Convert distinct full real or complex vectors of length size(perm).
   public :: fock_to_blocks
   public :: blocks_to_fock
   !
-  ! Specific MPI procedures:
-  ! Collective signed conversions on the active sector communicator.
+  ! Scatter (perm,global,local) or gather (perm,local,global).
+  ! On rank zero global is in Fock order and perm spans all slices.
+  ! Pass empty global and perm on other active ranks. Each local
+  ! vector has mpiVecDim*(Nph+1) entries. Size mismatches stop.
   public :: scatter_fock_MPI
   public :: gather_fock_MPI
   ! Collective scatter(global,local) and gather(local,global) on parent.
@@ -101,10 +102,9 @@ MODULE ED_BLOCKS
   ! mpiOffset counts preceding local coefficients in V, mpiVecDim is
   ! their total. No sector maps are copied. Invalid layouts stop.
   ! Call delete_blocks_MPI collectively before releasing comm or MPI.
+  public :: init_blocks_MPI,delete_blocks_MPI
   ! Check global dimensions against the active layout on this rank.
   public :: check_block_MPI
-  public :: init_blocks_MPI
-  public :: delete_blocks_MPI
   public :: mpiVecDim
   public :: mpiDimLeft,mpiDimRight
   public :: mpiDim
@@ -113,27 +113,33 @@ MODULE ED_BLOCKS
   public :: mpiNactive,mpiBlockComm
 
 
-
 contains
 
+
+  !####################################################################
+  ! Electronic blocks and charge maps
+  !####################################################################
 
   subroutine build_blocks(isector,Nleft,Nright,blocks)
     integer,intent(in)                               :: isector,Nleft,Nright
     type(block),dimension(:),allocatable,intent(out) :: blocks
-    integer                                          :: Q
+    integer                                          :: Q,nel
     !
     ! Check the electronic sector and cut before allocating maps.
     if(Nleft<Norb.or.Nleft<1.or.Nleft>Ns)error stop "build_blocks: invalid Nleft"
     if(Nright/=Ns-Nleft)error stop "build_blocks: invalid Nright"
     if(.not.allocated(getDim))error stop "build_blocks: getDim not initialized"
     if(isector<1.or.isector>size(getDim))error stop "build_blocks: invalid isector"
+    if(Nph<0)error stop "build_blocks: invalid Nph"
+    if(mod(getDim(isector),Nph+1)/=0)error stop "build_blocks: invalid sector dimension"
+    nel = getDim(isector)/(Nph+1)
     !
     select case(ed_mode)
     case("normal")
       if(.not.ed_total_ud)error stop "build_blocks: normal requires ed_total_ud=T"
       if(Ns_ud/=1.or.Ns_orb/=Ns)error stop "build_blocks: invalid normal setup"
       if(Ns>=bit_size(0))error stop "build_blocks: Ns exceeds normal Fock code capacity"
-      call build_blocks_normal(isector,Nleft,Nright,getDim(isector)/(Nph+1),blocks)
+      call build_blocks_normal(isector,Nleft,Nright,nel,blocks)
       !
     case("superc")
       if(.not.allocated(getSz))error stop "build_blocks: getSz not initialized"
@@ -142,7 +148,7 @@ contains
       !
       Q = getSz(isector)
       if(Q < -Ns.or.Q>Ns)error stop "build_blocks: invalid Sz"
-      call build_blocks_superc(Q,Nleft,Nright,getDim(isector)/(Nph+1),blocks)
+      call build_blocks_superc(Q,Nleft,Nright,nel,blocks)
       !
 
     case("nonsu2")
@@ -152,14 +158,12 @@ contains
       !
       Q = getN(isector)
       if(Q<0.or.Q>2*Ns)error stop "build_blocks: invalid N"
-      call build_blocks_nonsu2(Q,Nleft,Nright,getDim(isector)/(Nph+1),blocks)
+      call build_blocks_nonsu2(Q,Nleft,Nright,nel,blocks)
       !
     case default
       error stop "build_blocks: unsupported ed_mode"
     end select
   end subroutine build_blocks
-
-
 
 
   subroutine build_blocks_normal(isector,Nleft,Nright,Dim,blocks)
@@ -360,11 +364,9 @@ contains
   end subroutine delete_blocks
 
 
-
-
-
-
-
+  !####################################################################
+  ! Signed permutations between Fock and block order
+  !####################################################################
 
   subroutine build_block_permutation(basis,blocks,nleft,nright,perm)
     type(sector),intent(in)          :: basis
@@ -433,9 +435,6 @@ contains
        perm(shift+1:shift+n) = perm(:n)+sign(shift,perm(:n))
     enddo
   end subroutine build_block_permutation
-
-
-
 
 
   subroutine normal_permutation(basis,blocks,nleft,perm)
@@ -512,16 +511,11 @@ contains
   end subroutine check_permutation
 
 
-
-
-
-
-
   subroutine pack_d(perm,v,w)
-    integer,intent(in)      :: perm(:)
-    real(8),intent(in)     :: v(:)
-    real(8),intent(out)    :: w(:)
-    integer                 :: f
+    integer,intent(in)  :: perm(:)
+    real(8),intent(in)  :: v(:)
+    real(8),intent(out) :: w(:)
+    integer             :: f
     !
     call check_permutation(perm,size(v),size(w))
     do f=1,size(perm)
@@ -530,10 +524,10 @@ contains
   end subroutine pack_d
 
   subroutine unpack_d(perm,v,w)
-    integer,intent(in)      :: perm(:)
-    real(8),intent(in)     :: v(:)
-    real(8),intent(out)    :: w(:)
-    integer                 :: f
+    integer,intent(in)  :: perm(:)
+    real(8),intent(in)  :: v(:)
+    real(8),intent(out) :: w(:)
+    integer             :: f
     !
     call check_permutation(perm,size(v),size(w))
     do f=1,size(perm)
@@ -542,14 +536,11 @@ contains
   end subroutine unpack_d
 
 
-
-
-
   subroutine pack_c(perm,v,w)
-    integer,intent(in)      :: perm(:)
+    integer,intent(in)     :: perm(:)
     complex(8),intent(in)  :: v(:)
     complex(8),intent(out) :: w(:)
-    integer                 :: f
+    integer                :: f
     !
     call check_permutation(perm,size(v),size(w))
     do f=1,size(perm)
@@ -558,10 +549,10 @@ contains
   end subroutine pack_c
 
   subroutine unpack_c(perm,v,w)
-    integer,intent(in)      :: perm(:)
+    integer,intent(in)     :: perm(:)
     complex(8),intent(in)  :: v(:)
     complex(8),intent(out) :: w(:)
-    integer                 :: f
+    integer                :: f
     !
     call check_permutation(perm,size(v),size(w))
     do f=1,size(perm)
@@ -569,6 +560,10 @@ contains
     enddo
   end subroutine unpack_c
 
+
+  !####################################################################
+  ! Sector distribution and block communicators
+  !####################################################################
 
   subroutine plan_blocks_MPI(blocks,np,required,active,dmin,dmax)
     type(block),intent(in) :: blocks(:)
@@ -602,8 +597,6 @@ contains
   end subroutine plan_blocks_MPI
 
   subroutine open_blocks_MPI(blocks,nl,required,comm,layout)
-    USE ED_VARS_GLOBAL, only: MpiComm,MpiSize,MpiRank,MpiMaster,mpiAllThreads
-    USE ED_INPUT_VARS, only: ed_verbose,LOGfile
     type(block),intent(in) :: blocks(:)
     integer,intent(in)     :: nl,required
     integer,intent(out)    :: comm,layout(2)
@@ -632,7 +625,6 @@ contains
 
 
   subroutine close_blocks_MPI(comm)
-    USE ED_VARS_GLOBAL, only: MpiComm
     integer,intent(inout) :: comm
     integer               :: ierr
     !
@@ -664,6 +656,7 @@ contains
        end associate
     enddo
     !
+    ! Borrow the sector communicator for the lifetime of the layout.
     call delete_blocks_MPI()
     parent = comm
     call MPI_Comm_size(parent,nproc,ierr)
@@ -671,6 +664,7 @@ contains
     call MPI_Comm_rank(parent,rank_id,ierr)
     if(ierr/=MPI_SUCCESS)error stop "init_blocks_MPI: MPI_Comm_rank"
     !
+    ! Count local columns before and after the distributed transpose.
     allocate(mpiDimLeft(n),mpiDimRight(n),mpiDim(n),mpiDimT(n),mpiOffset(n))
     allocate(mpiNactive(n),mpiBlockComm(n))
     left = blocks%DimLeft
@@ -698,6 +692,7 @@ contains
     integer :: q,ierr
     !
     if(parent==MPI_COMM_NULL)return
+    ! Free only subgroups created by MPI_Comm_split.
     do q=1,size(mpiBlockComm)
        if(mpiNactive(q)==nproc.or.mpiBlockComm(q)==MPI_COMM_NULL)cycle
        call MPI_Comm_free(mpiBlockComm(q),ierr)
@@ -718,6 +713,10 @@ contains
     if(dl/=left(q).or.dr/=right(q))error stop "check_block_MPI: inconsistent dimensions"
   end subroutine check_block_MPI
 
+  !####################################################################
+  ! Collective transfers and recovery of saved states
+  !####################################################################
+
   subroutine check_vectors(ng,nl)
     integer,intent(in) :: ng,nl
     !
@@ -726,39 +725,240 @@ contains
     if(ng/=merge(sum(left*right)*(Nph+1),0,rank_id==0))error stop "check_vectors: wrong global size"
   end subroutine check_vectors
 
+  ! Return the count and zero-based displacement within one block.
+  ! Use the same column split for live transfers and saved states.
+  subroutine block_range(dl,dr,np,p,count,displ)
+    integer,intent(in)  :: dl,dr,np,p
+    integer,intent(out) :: count,displ
+    !
+    count = dl*local_extent_MPI(dr,np,p)
+    displ = dl*(p*(dr/np)+min(p,mod(dr,np)))
+  end subroutine block_range
+
   subroutine partition(q,counts,displs,shift)
     integer,intent(in)  :: q,shift
     integer,intent(out) :: counts(0:),displs(0:)
     integer             :: p
     !
     do p=0,nproc-1
-       counts(p) = left(q)*local_extent_MPI(right(q),nproc,p)
-       displs(p) = shift+offset(q)+left(q)*(p*(right(q)/nproc)+min(p,mod(right(q),nproc)))
+       call block_range(left(q),right(q),nproc,p,counts(p),displs(p))
+       displs(p) = shift+offset(q)+displs(p)
     enddo
   end subroutine partition
 
-#define RESTORE_STATE restore_state_d
-#define SCALAR real(8)
-#define DATATYPE MPI_DOUBLE_PRECISION
-#define SCATTER_FOCK scatter_fock_d
-#define GATHER_FOCK gather_fock_d
-#define SCATTER_PROC scatter_d
-#define GATHER_PROC gather_d
-#include "blocks_mpi_impl.f90"
-#undef SCALAR
-#undef DATATYPE
-#undef SCATTER_FOCK
-#undef GATHER_FOCK
-#undef SCATTER_PROC
-#undef GATHER_PROC
-#undef RESTORE_STATE
-#define RESTORE_STATE restore_state_c
-#define SCALAR complex(8)
-#define DATATYPE MPI_DOUBLE_COMPLEX
-#define SCATTER_FOCK scatter_fock_c
-#define GATHER_FOCK gather_fock_c
-#define SCATTER_PROC scatter_c
-#define GATHER_PROC gather_c
-#include "blocks_mpi_impl.f90"
+
+  subroutine restore_state_d(isector,layout,v)
+    integer,intent(in)      :: isector,layout(2)
+    real(8),intent(inout)   :: v(:)
+    type(block),allocatable :: blocks(:)
+    type(sector)            :: basis
+    integer,allocatable     :: perm(:)
+    real(8),allocatable     :: packed(:)
+    integer                 :: nl,np,p,q,l,r,n,first,pos,iph,nel
+    !
+    nl = layout(1)
+    np = layout(2)
+    if(np<1)error stop "restore_block_state: invalid active group"
+    call build_sector(isector,basis)
+    nel = basis%DimEl
+    if(size(v)/=basis%Dim)error stop "restore_block_state: vector size"
+    call build_blocks(isector,nl,Ns-nl,blocks)
+    call build_block_permutation(basis,blocks,nl,Ns-nl,perm)
+    call delete_sector(basis)
+    !
+    ! Undo rank concatenation before applying the signed permutation.
+    allocate(packed(size(v)))
+    pos = 0
+    ! gather_vector_MPI concatenates ranks within each phonon slice.
+    do iph=0,Nph
+       do p=0,np-1
+          do q=1,size(blocks)
+             l = blocks(q)%DimLeft
+             r = blocks(q)%DimRight
+             call block_range(l,r,np,p,n,first)
+             first = iph*nel+blocks(q)%Offset+first+1
+             packed(first:first+n-1) = v(pos+1:pos+n)
+             pos = pos+n
+          enddo
+       enddo
+    enddo
+    call blocks_to_fock(perm,packed,v)
+    call delete_blocks(blocks)
+  end subroutine restore_state_d
+
+  subroutine scatter_fock_d(perm,global,local)
+    integer,intent(in)  :: perm(:)
+    real(8),intent(in)  :: global(:)
+    real(8),intent(out) :: local(:)
+    real(8),allocatable :: packed(:)
+    !
+    call check_vectors(size(global),size(local))
+    allocate(packed(size(global)))
+    call fock_to_blocks(perm,global,packed)
+    call scatter_d(packed,local)
+  end subroutine scatter_fock_d
+
+  subroutine gather_fock_d(perm,local,global)
+    integer,intent(in)  :: perm(:)
+    real(8),intent(in)  :: local(:)
+    real(8),intent(out) :: global(:)
+    real(8),allocatable :: packed(:)
+    !
+    call check_vectors(size(global),size(local))
+    allocate(packed(size(global)))
+    call gather_d(local,packed)
+    call blocks_to_fock(perm,packed,global)
+  end subroutine gather_fock_d
+
+  subroutine scatter_d(global,local)
+    real(8),intent(in)  :: global(:)
+    real(8),intent(out) :: local(:)
+    integer             :: q,ierr,first,last,iph,nel
+    integer             :: counts(nproc),displs(nproc)
+    !
+    call check_vectors(size(global),size(local))
+    nel = sum(left*right)
+    do iph=0,Nph
+       do q=1,size(left)
+          call partition(q,counts,displs,iph*nel)
+          first = iph*mpiVecDim+mpiOffset(q)+1
+          last = first+mpiDim(q)-1
+          if(profiling)call profile_start(p_scatter)
+          call MPI_Scatterv(global,counts,displs,MPI_DOUBLE_PRECISION,local(first:last),&
+               mpiDim(q),MPI_DOUBLE_PRECISION,0,parent,ierr)
+          if(profiling)call profile_rooted(p_scatter,counts,rank_id,storage_size(local)/8)
+          if(ierr/=MPI_SUCCESS)error stop "scatter_blocks_MPI: MPI_Scatterv"
+       enddo
+    enddo
+  end subroutine scatter_d
+
+  subroutine gather_d(local,global)
+    real(8),intent(in)  :: local(:)
+    real(8),intent(out) :: global(:)
+    integer             :: q,ierr,first,last,iph,nel
+    integer             :: counts(nproc),displs(nproc)
+    !
+    call check_vectors(size(global),size(local))
+    nel = sum(left*right)
+    do iph=0,Nph
+       do q=1,size(left)
+          call partition(q,counts,displs,iph*nel)
+          first = iph*mpiVecDim+mpiOffset(q)+1
+          last = first+mpiDim(q)-1
+          if(profiling)call profile_start(p_gather)
+          call MPI_Gatherv(local(first:last),mpiDim(q),MPI_DOUBLE_PRECISION,global,&
+               counts,displs,MPI_DOUBLE_PRECISION,0,parent,ierr)
+          if(profiling)call profile_rooted(p_gather,counts,rank_id,storage_size(local)/8)
+          if(ierr/=MPI_SUCCESS)error stop "gather_blocks_MPI: MPI_Gatherv"
+       enddo
+    enddo
+  end subroutine gather_d
+
+  subroutine restore_state_c(isector,layout,v)
+    integer,intent(in)       :: isector,layout(2)
+    complex(8),intent(inout) :: v(:)
+    type(block),allocatable  :: blocks(:)
+    type(sector)             :: basis
+    integer,allocatable      :: perm(:)
+    complex(8),allocatable   :: packed(:)
+    integer                  :: nl,np,p,q,l,r,n,first,pos,iph,nel
+    !
+    nl = layout(1)
+    np = layout(2)
+    if(np<1)error stop "restore_block_state: invalid active group"
+    call build_sector(isector,basis)
+    nel = basis%DimEl
+    if(size(v)/=basis%Dim)error stop "restore_block_state: vector size"
+    call build_blocks(isector,nl,Ns-nl,blocks)
+    call build_block_permutation(basis,blocks,nl,Ns-nl,perm)
+    call delete_sector(basis)
+    !
+    ! Undo rank concatenation before applying the signed permutation.
+    allocate(packed(size(v)))
+    pos = 0
+    ! gather_vector_MPI concatenates ranks within each phonon slice.
+    do iph=0,Nph
+       do p=0,np-1
+          do q=1,size(blocks)
+             l = blocks(q)%DimLeft
+             r = blocks(q)%DimRight
+             call block_range(l,r,np,p,n,first)
+             first = iph*nel+blocks(q)%Offset+first+1
+             packed(first:first+n-1) = v(pos+1:pos+n)
+             pos = pos+n
+          enddo
+       enddo
+    enddo
+    call blocks_to_fock(perm,packed,v)
+    call delete_blocks(blocks)
+  end subroutine restore_state_c
+
+  subroutine scatter_fock_c(perm,global,local)
+    integer,intent(in)     :: perm(:)
+    complex(8),intent(in)  :: global(:)
+    complex(8),intent(out) :: local(:)
+    complex(8),allocatable :: packed(:)
+    !
+    call check_vectors(size(global),size(local))
+    allocate(packed(size(global)))
+    call fock_to_blocks(perm,global,packed)
+    call scatter_c(packed,local)
+  end subroutine scatter_fock_c
+
+  subroutine gather_fock_c(perm,local,global)
+    integer,intent(in)     :: perm(:)
+    complex(8),intent(in)  :: local(:)
+    complex(8),intent(out) :: global(:)
+    complex(8),allocatable :: packed(:)
+    !
+    call check_vectors(size(global),size(local))
+    allocate(packed(size(global)))
+    call gather_c(local,packed)
+    call blocks_to_fock(perm,packed,global)
+  end subroutine gather_fock_c
+
+  subroutine scatter_c(global,local)
+    complex(8),intent(in)  :: global(:)
+    complex(8),intent(out) :: local(:)
+    integer                :: q,ierr,first,last,iph,nel
+    integer                :: counts(nproc),displs(nproc)
+    !
+    call check_vectors(size(global),size(local))
+    nel = sum(left*right)
+    do iph=0,Nph
+       do q=1,size(left)
+          call partition(q,counts,displs,iph*nel)
+          first = iph*mpiVecDim+mpiOffset(q)+1
+          last = first+mpiDim(q)-1
+          if(profiling)call profile_start(p_scatter)
+          call MPI_Scatterv(global,counts,displs,MPI_DOUBLE_COMPLEX,local(first:last),&
+               mpiDim(q),MPI_DOUBLE_COMPLEX,0,parent,ierr)
+          if(profiling)call profile_rooted(p_scatter,counts,rank_id,storage_size(local)/8)
+          if(ierr/=MPI_SUCCESS)error stop "scatter_blocks_MPI: MPI_Scatterv"
+       enddo
+    enddo
+  end subroutine scatter_c
+
+  subroutine gather_c(local,global)
+    complex(8),intent(in)  :: local(:)
+    complex(8),intent(out) :: global(:)
+    integer                :: q,ierr,first,last,iph,nel
+    integer                :: counts(nproc),displs(nproc)
+    !
+    call check_vectors(size(global),size(local))
+    nel = sum(left*right)
+    do iph=0,Nph
+       do q=1,size(left)
+          call partition(q,counts,displs,iph*nel)
+          first = iph*mpiVecDim+mpiOffset(q)+1
+          last = first+mpiDim(q)-1
+          if(profiling)call profile_start(p_gather)
+          call MPI_Gatherv(local(first:last),mpiDim(q),MPI_DOUBLE_COMPLEX,global,&
+               counts,displs,MPI_DOUBLE_COMPLEX,0,parent,ierr)
+          if(profiling)call profile_rooted(p_gather,counts,rank_id,storage_size(local)/8)
+          if(ierr/=MPI_SUCCESS)error stop "gather_blocks_MPI: MPI_Gatherv"
+       enddo
+    enddo
+  end subroutine gather_c
 
 END MODULE ED_BLOCKS

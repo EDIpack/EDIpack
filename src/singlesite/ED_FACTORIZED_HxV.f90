@@ -3,11 +3,11 @@ MODULE ED_FACTORIZED_HxV
   USE iso_fortran_env,  only: int64
   !
   USE ED_SPARSE_MATRIX
-  USE ED_BLOCKS,        only: block
-  USE ED_OPERATORS,     only: HL=>Hleft,HR=>Hright,A,B,Target,Nterms
-  USE ED_BLOCKS,        only: check_block_MPI,mpiDimLeft,mpiDimRight,mpiOffset,mpiVecDim,mpiDim,mpiDimT,mpiNactive,mpiBlockComm
-  USE ED_VARS_GLOBAL,   only: mpiBlockParent
-  USE ED_MPI,           only: reserve_transpose_MPI,vector_transpose_MPI
+  USE ED_INPUT_VARS
+  USE ED_BLOCKS
+  USE ED_OPERATORS, HL=>Hleft,HR=>Hright
+  USE ED_VARS_GLOBAL
+  USE ED_MPI
   implicit none
   private
   !
@@ -46,13 +46,10 @@ MODULE ED_FACTORIZED_HxV
   interface apply_AxB_MPI_direct
      module procedure apply_AxB_MPI_d,apply_AxB_MPI_c
   end interface
-
-
-
-
-  integer,allocatable  :: columns(:)
-  type(sparse_matrix_csr),allocatable,protected,public :: coupling(:)
-
+  !
+  interface apply_slices
+     module procedure :: apply_slices_d,apply_slices_c
+  end interface
 
   ! Initialize after building all ED_OPERATORS for blocks(:).
   public :: init_factorized_HxV
@@ -73,57 +70,53 @@ MODULE ED_FACTORIZED_HxV
   public :: apply_local_MPI_direct
   public :: apply_AxB_MPI_direct
   !
-  public :: init_displacement
+  ! Apply the full Hamiltonian to equal length v and Hv in block
+  ! order, with the oscillator index last. With distributed=.true.
+  ! each active rank passes its local slices, including empty ones.
+  ! For Nph>0 supply one replicated coupling per electronic block.
+  ! Invalid slice lengths or missing factors stop execution.
+  public :: apply_slices
+  ! Release the channel's replicated phonon factors if allocated.
   public :: delete_displacement
-  public :: apply_complex_slices
-    
-
-
-
-
-
 
 contains
 
 
 
-  subroutine init_displacement(blocks,nl,widths)
-    USE ED_OPERATORS, only: build_displacement
-    type(block),intent(in) :: blocks(:)
-    integer,intent(in)     :: nl,widths(:)
-    !
-    if(size(widths)/=size(blocks).or.any(widths<0))&
-         error stop "init_displacement: invalid widths"
-    call build_displacement(blocks,nl,coupling)
-    columns = widths
-  end subroutine init_displacement
 
-  subroutine delete_displacement()
-    integer :: q
+  subroutine delete_displacement(coupling)
+    type(sparse_matrix_csr),allocatable,intent(inout) :: coupling(:)
+    integer                                          :: q
+    !
     if(.not.allocated(coupling))return
     do q=1,size(coupling)
        call sp_delete_matrix(coupling(q))
     enddo
-    deallocate(coupling,columns)
+    deallocate(coupling)
   end subroutine delete_displacement
 
 
 
 
 
-
-  subroutine apply_complex_slices(Nloc,v,Hv,distributed)
-    USE ED_INPUT_VARS, only: Nph,w0_ph,A_ph
-    integer,intent(in)     :: Nloc
-    logical,intent(in)     :: distributed
-    complex(8),intent(in)  :: v(Nloc)
-    complex(8),intent(out) :: Hv(Nloc)
-    integer    :: n,m,lo,hi,q,r,i,j,p,base
-    real(8)    :: weight
-    complex(8) :: val
+  subroutine apply_slices_d(v,Hv,coupling,distributed)
+    real(8),contiguous,intent(in)                  :: v(:)
+    real(8),intent(out)                            :: Hv(:)
+    type(sparse_matrix_csr),allocatable,intent(in) :: coupling(:)
+    logical,intent(in)                             :: distributed
+    integer                                        :: n,m,lo,hi,q,r,i,j,p,base,nr
+    real(8)                                        :: weight
+    real(8)                                        :: val
     !
-    if(mod(Nloc,Nph+1)/=0)error stop "apply_complex_slices: invalid Nloc"
-    m = Nloc/(Nph+1)
+    if(Nph<0)error stop "apply_slices: invalid Nph"
+    if(size(Hv)/=size(v).or.mod(size(v),Nph+1)/=0)&
+         error stop "apply_slices: invalid vector size"
+    if(Nph>0)then
+       if(.not.allocated(coupling))error stop "apply_slices: missing coupling"
+       if(.not.allocated(HR))error stop "apply_slices: inactive sector"
+       if(size(coupling)/=size(HR))error stop "apply_slices: invalid block count"
+    endif
+    m = size(v)/(Nph+1)
     !
     ! Complete all electronic slices before coupling neighbours.
     do n=0,Nph
@@ -144,7 +137,68 @@ contains
        base = (n-1)*m
        do q=1,size(coupling)
           associate(G=>coupling(q))
-            do r=1,columns(q)
+            nr = HR(q)%Nrow
+            if(distributed)nr = mpiDimRight(q)
+            do r=1,nr
+               do i=1,G%Nrow
+                  Hv(base+i) = Hv(base+i)+weight*A_ph*v(base+m+i)
+                  Hv(base+m+i) = Hv(base+m+i)+weight*A_ph*v(base+i)
+                  do p=1,G%row(i)%size
+                     j = G%row(i)%cols(p)
+                     val = weight*real(G%row(i)%cvals(p),8)
+                     Hv(base+i) = Hv(base+i)+val*v(base+m+j)
+                     Hv(base+m+i) = Hv(base+m+i)+val*v(base+j)
+                  enddo
+               enddo
+               base = base+G%Nrow
+            enddo
+          end associate
+       enddo
+    enddo
+  end subroutine apply_slices_d
+
+
+  subroutine apply_slices_c(v,Hv,coupling,distributed)
+    complex(8),contiguous,intent(in)               :: v(:)
+    complex(8),intent(out)                         :: Hv(:)
+    type(sparse_matrix_csr),allocatable,intent(in) :: coupling(:)
+    logical,intent(in)                             :: distributed
+    integer                                        :: n,m,lo,hi,q,r,i,j,p,base,nr
+    real(8)                                        :: weight
+    complex(8)                                     :: val
+    !
+    if(Nph<0)error stop "apply_slices: invalid Nph"
+    if(size(Hv)/=size(v).or.mod(size(v),Nph+1)/=0)&
+         error stop "apply_slices: invalid vector size"
+    if(Nph>0)then
+       if(.not.allocated(coupling))error stop "apply_slices: missing coupling"
+       if(.not.allocated(HR))error stop "apply_slices: inactive sector"
+       if(size(coupling)/=size(HR))error stop "apply_slices: invalid block count"
+    endif
+    m = size(v)/(Nph+1)
+    !
+    ! Complete all electronic slices before coupling neighbours.
+    do n=0,Nph
+       lo = n*m+1
+       hi = lo+m-1
+       if(distributed)then
+          call apply_factorized_HxV_MPI(v(lo:hi),Hv(lo:hi))
+       else
+          call apply_factorized_HxV(v(lo:hi),Hv(lo:hi))
+       endif
+       if(Nph==0)return
+       Hv(lo:hi) = Hv(lo:hi)+w0_ph*n*v(lo:hi)
+    enddo
+    !
+    ! The same Hermitian G acts on both oscillator transitions.
+    do n=1,Nph
+       weight = sqrt(dble(n))
+       base = (n-1)*m
+       do q=1,size(coupling)
+          associate(G=>coupling(q))
+            nr = HR(q)%Nrow
+            if(distributed)nr = mpiDimRight(q)
+            do r=1,nr
                do i=1,G%Nrow
                   Hv(base+i) = Hv(base+i)+weight*A_ph*v(base+m+i)
                   Hv(base+m+i) = Hv(base+m+i)+weight*A_ph*v(base+i)
@@ -160,7 +214,8 @@ contains
           end associate
        enddo
     enddo
-  end subroutine apply_complex_slices
+  end subroutine apply_slices_c
+
 
 
 
@@ -183,7 +238,6 @@ contains
        endif
     enddo
   end subroutine check_factor
-
 
 
 
@@ -230,8 +284,6 @@ contains
 
 
 
-
-
   subroutine init_factorized_HxV(blocks,is_complex)
     type(block),intent(in) :: blocks(:)
     logical,intent(in)     :: is_complex
@@ -255,8 +307,6 @@ contains
     if(allocated(work_c))deallocate(work_c)
     sector_size = 0
   end subroutine delete_factorized_HxV
-
-
 
 
 
@@ -291,6 +341,7 @@ contains
        enddo
     enddo
   end subroutine apply_factorized_HxV_d
+
 
 
 
@@ -357,7 +408,6 @@ contains
 
 
 
-
   subroutine apply_AxB_direct_d(Aop,Bop,row_offset,col_offset,v,Hv)
     type(sparse_matrix_csr),intent(in) :: Aop,Bop
     integer,intent(in)                 :: row_offset,col_offset
@@ -413,18 +463,6 @@ contains
   end subroutine tensor_kernel_d
 
 
-
-
-
-
-
-
-
-
-
-
-
-
   subroutine spMatVec_factorized_c(Nloc,v,Hv)
     integer                  :: Nloc
     complex(8)               :: v(Nloc),Hv(Nloc)
@@ -453,12 +491,6 @@ contains
        enddo
     enddo
   end subroutine apply_factorized_HxV_c
-
-
-
-
-
-
 
 
   subroutine apply_local_direct_c(Hleft,Hright,offset,v,Hv)
@@ -517,12 +549,6 @@ contains
   end subroutine local_kernel_c
 
 
-
-
-
-
-
-
   subroutine apply_AxB_direct_c(Aop,Bop,row_offset,col_offset,v,Hv)
     type(sparse_matrix_csr),intent(in) :: Aop,Bop
     integer,intent(in)                 :: row_offset,col_offset
@@ -578,20 +604,6 @@ contains
   end subroutine tensor_kernel_c
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   subroutine init_factorized_HxV_MPI(blocks,is_complex)
     type(block),intent(in) :: blocks(:)
     logical,intent(in)     :: is_complex
@@ -624,9 +636,6 @@ contains
   end subroutine init_factorized_HxV_MPI
 
 
-
-
-
   
   integer function workspace_size(Aop,Bop,k,q) result(n)
     type(sparse_matrix_csr),intent(in) :: Aop,Bop
@@ -646,51 +655,271 @@ contains
     mpi_blocks = 0
   end subroutine delete_factorized_HxV_MPI
 
-!DIY Fortran TEMPLATE:
-#define SCALAR real(8)
-#define SCRATCH scratch_d
-#define CALLBACK spMatVec_factorized_MPI_d
-#define APPLY_PROC apply_factorized_HxV_MPI_d
-#define VALUES dvals
-#define IS_COMPLEX .false.
-#define LOCAL_PROC apply_local_MPI_d
-#define TENSOR_PROC apply_AxB_MPI_d
-#define KERNEL_PROC contract_MPI_d
-#include "factorized_mpi_impl.f90"
-#undef SCALAR
-#undef SCRATCH
-#undef CALLBACK
-#undef APPLY_PROC
-#undef VALUES
-#undef IS_COMPLEX
-#undef LOCAL_PROC
-#undef TENSOR_PROC
-#undef KERNEL_PROC
+
+  subroutine spMatVec_factorized_MPI_d(Nloc,v,Hv)
+    integer :: Nloc
+    real(8) :: v(Nloc),Hv(Nloc)
+    !
+    call apply_factorized_HxV_MPI_d(v,Hv)
+  end subroutine spMatVec_factorized_MPI_d
+
+  subroutine apply_factorized_HxV_MPI_d(v,Hv)
+    real(8),contiguous,intent(in) :: v(:)
+    real(8),intent(out)           :: Hv(:)
+    integer                       :: q,k,it
+    !
+    if(.not.allocated(scratch_d).or..not.allocated(Target).or..not.allocated(mpiDim))&
+         error stop "apply_factorized_HxV_MPI: inactive sector or wrong arithmetic"
+    if(size(Target,2)/=mpi_blocks.or.size(mpiDim)/=mpi_blocks)&
+         error stop "apply_factorized_HxV_MPI: changed sector"
+    if(size(v)/=mpiVecDim.or.size(Hv)/=mpiVecDim)error stop "apply_factorized_HxV_MPI: local size"
+    !
+    ! Never skip an empty input rank. It may own transposed columns.
+    Hv = 0
+    do q=1,mpi_blocks
+       call contract_MPI_d(HL(q),HR(q),q,q,v,Hv,.true.,scratch_d)
+       do it=1,Nterms
+          if(.not.A(it,q)%status)cycle
+          k = Target(it,q)
+          call contract_MPI_d(A(it,q),B(it,q),k,q,v,Hv,.false.,scratch_d)
+       enddo
+    enddo
+  end subroutine apply_factorized_HxV_MPI_d
+
+  subroutine apply_local_MPI_d(Hleft,Hright,q,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Hleft,Hright
+    integer,intent(in)                 :: q
+    real(8),contiguous,intent(in)      :: v(:)
+    real(8),intent(inout)              :: Hv(:)
+    real(8),allocatable                :: tmp(:,:)
+    !
+    call check_factor(Hleft,.false.)
+    call check_factor(Hright,.false.)
+    allocate(tmp(workspace_size(Hleft,Hright,q,q),2))
+    call contract_MPI_d(Hleft,Hright,q,q,v,Hv,.true.,tmp)
+  end subroutine apply_local_MPI_d
+
+  subroutine apply_AxB_MPI_d(Aop,Bop,k,q,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Aop,Bop
+    integer,intent(in)                 :: k,q
+    real(8),contiguous,intent(in)      :: v(:)
+    real(8),intent(inout)              :: Hv(:)
+    real(8),allocatable                :: tmp(:,:)
+    !
+    call check_factor(Aop,.false.)
+    call check_factor(Bop,.false.)
+    allocate(tmp(workspace_size(Aop,Bop,k,q),2))
+    call contract_MPI_d(Aop,Bop,k,q,v,Hv,.false.,tmp)
+  end subroutine apply_AxB_MPI_d
+
+  subroutine contract_MPI_d(Aop,Bop,k,q,v,Hv,local,work)
+    type(sparse_matrix_csr),intent(in)      :: Aop,Bop
+    integer,intent(in)                      :: k,q
+    real(8),contiguous,target,intent(in)    :: v(:)
+    real(8),intent(inout)                   :: Hv(:)
+    logical,intent(in)                      :: local
+    real(8),pointer                         :: src(:,:)
+    real(8),contiguous,target,intent(inout) :: work(:,:)
+    real(8),pointer                         :: C(:,:),Ct(:,:),Z(:,:),W(:,:)
+    integer                                 :: lq,rq,lk,rk,nr,nl,group,i,j,p,col,base
+    !
+    lq = Aop%Ncol
+    rq = Bop%Ncol
+    lk = Aop%Nrow
+    rk = Bop%Nrow
+    if(size(v)/=mpiVecDim.or.size(Hv)/=mpiVecDim)error stop "contract_MPI: wrong local size"
+    !
+    ! local selects Hleft V + V Hright^T (k=q). Otherwise form
+    ! Aop V Bop^T from source q into destination k.
+    ! The intermediate has the rows of k and the columns of q.
+    nr = mpiDimRight(q)
+    nl = mpiDimLeft(k)
+    group = merge(k,q,mpiNactive(k)>=mpiNactive(q))
+    base = mpiOffset(q)
+    src(1:lq,1:nr) => v(base+1:base+lq*nr)
+    !
+    ! Add Hleft V directly, or form C = Aop V for the tensor product.
+    if(.not.local)then
+       C(1:lk,1:nr) => work(1:lk*nr,1)
+       C = 0
+    endif
+    do j=1,nr
+       if(local)base = mpiOffset(k)+(j-1)*lk
+       do i=1,lk
+          do p=1,Aop%row(i)%size
+             col = Aop%row(i)%cols(p)
+             if(local)then
+                Hv(base+i) = Hv(base+i)+Aop%row(i)%dvals(p)*src(col,j)
+             else
+                C(i,j) = C(i,j)+Aop%row(i)%dvals(p)*src(col,j)
+             endif
+          enddo
+       enddo
+    enddo
+    !
+    ! Transpose V or C. A rank with no input columns can receive rows.
+    Ct(1:rq,1:nl) => work(1:rq*nl,2)
+    if(local)then
+       call vector_transpose_MPI(mpiBlockComm(q),lk,rq,src,Ct,mpiBlockParent)
+    else
+       call vector_transpose_MPI(mpiBlockComm(group),lk,rq,C,Ct,mpiBlockParent)
+       nullify(C)
+    endif
+    !
+    ! Multiply by Hright or Bop on local columns of the transpose.
+    Z(1:rk,1:nl) => work(1:rk*nl,1)
+    Z = 0
+    do j=1,nl
+       do i=1,rk
+          do p=1,Bop%row(i)%size
+             col = Bop%row(i)%cols(p)
+             Z(i,j) = Z(i,j)+Bop%row(i)%dvals(p)*Ct(col,j)
+          enddo
+       enddo
+    enddo
+    nullify(Ct)
+    !
+    ! Restore the destination layout and accumulate without conjugation.
+    W(1:lk,1:mpiDimRight(k)) => work(1:lk*mpiDimRight(k),2)
+    call vector_transpose_MPI(mpiBlockComm(k),rk,lk,Z,W,mpiBlockParent)
+    do j=1,mpiDimRight(k)
+       base = mpiOffset(k)+(j-1)*lk
+       Hv(base+1:base+lk) = Hv(base+1:base+lk)+W(:,j)
+    enddo
+  end subroutine contract_MPI_d
 
 
+  subroutine spMatVec_factorized_MPI_c(Nloc,v,Hv)
+    integer    :: Nloc
+    complex(8) :: v(Nloc),Hv(Nloc)
+    !
+    call apply_factorized_HxV_MPI_c(v,Hv)
+  end subroutine spMatVec_factorized_MPI_c
 
+  subroutine apply_factorized_HxV_MPI_c(v,Hv)
+    complex(8),contiguous,intent(in) :: v(:)
+    complex(8),intent(out)           :: Hv(:)
+    integer                          :: q,k,it
+    !
+    if(.not.allocated(scratch_c).or..not.allocated(Target).or..not.allocated(mpiDim))&
+         error stop "apply_factorized_HxV_MPI: inactive sector or wrong arithmetic"
+    if(size(Target,2)/=mpi_blocks.or.size(mpiDim)/=mpi_blocks)&
+         error stop "apply_factorized_HxV_MPI: changed sector"
+    if(size(v)/=mpiVecDim.or.size(Hv)/=mpiVecDim)error stop "apply_factorized_HxV_MPI: local size"
+    !
+    ! Never skip an empty input rank. It may own transposed columns.
+    Hv = 0
+    do q=1,mpi_blocks
+       call contract_MPI_c(HL(q),HR(q),q,q,v,Hv,.true.,scratch_c)
+       do it=1,Nterms
+          if(.not.A(it,q)%status)cycle
+          k = Target(it,q)
+          call contract_MPI_c(A(it,q),B(it,q),k,q,v,Hv,.false.,scratch_c)
+       enddo
+    enddo
+  end subroutine apply_factorized_HxV_MPI_c
 
-#define SCALAR complex(8)
-#define SCRATCH scratch_c
-#define CALLBACK spMatVec_factorized_MPI_c
-#define APPLY_PROC apply_factorized_HxV_MPI_c
-#define VALUES cvals
-#define IS_COMPLEX .true.
-#define LOCAL_PROC apply_local_MPI_c
-#define TENSOR_PROC apply_AxB_MPI_c
-#define KERNEL_PROC contract_MPI_c
-#include "factorized_mpi_impl.f90"
-#undef SCALAR
-#undef SCRATCH
-#undef CALLBACK
-#undef APPLY_PROC
-#undef VALUES
-#undef IS_COMPLEX
-#undef LOCAL_PROC
-#undef TENSOR_PROC
-#undef KERNEL_PROC
+  subroutine apply_local_MPI_c(Hleft,Hright,q,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Hleft,Hright
+    integer,intent(in)                 :: q
+    complex(8),contiguous,intent(in)   :: v(:)
+    complex(8),intent(inout)           :: Hv(:)
+    complex(8),allocatable             :: tmp(:,:)
+    !
+    call check_factor(Hleft,.true.)
+    call check_factor(Hright,.true.)
+    allocate(tmp(workspace_size(Hleft,Hright,q,q),2))
+    call contract_MPI_c(Hleft,Hright,q,q,v,Hv,.true.,tmp)
+  end subroutine apply_local_MPI_c
 
+  subroutine apply_AxB_MPI_c(Aop,Bop,k,q,v,Hv)
+    type(sparse_matrix_csr),intent(in) :: Aop,Bop
+    integer,intent(in)                 :: k,q
+    complex(8),contiguous,intent(in)   :: v(:)
+    complex(8),intent(inout)           :: Hv(:)
+    complex(8),allocatable             :: tmp(:,:)
+    !
+    call check_factor(Aop,.true.)
+    call check_factor(Bop,.true.)
+    allocate(tmp(workspace_size(Aop,Bop,k,q),2))
+    call contract_MPI_c(Aop,Bop,k,q,v,Hv,.false.,tmp)
+  end subroutine apply_AxB_MPI_c
 
+  subroutine contract_MPI_c(Aop,Bop,k,q,v,Hv,local,work)
+    type(sparse_matrix_csr),intent(in)         :: Aop,Bop
+    integer,intent(in)                         :: k,q
+    complex(8),contiguous,target,intent(in)    :: v(:)
+    complex(8),intent(inout)                   :: Hv(:)
+    logical,intent(in)                         :: local
+    complex(8),pointer                         :: src(:,:)
+    complex(8),contiguous,target,intent(inout) :: work(:,:)
+    complex(8),pointer                         :: C(:,:),Ct(:,:),Z(:,:),W(:,:)
+    integer                                    :: lq,rq,lk,rk,nr,nl,group,i,j,p,col,base
+    !
+    lq = Aop%Ncol
+    rq = Bop%Ncol
+    lk = Aop%Nrow
+    rk = Bop%Nrow
+    if(size(v)/=mpiVecDim.or.size(Hv)/=mpiVecDim)error stop "contract_MPI: wrong local size"
+    !
+    ! local selects Hleft V + V Hright^T (k=q). Otherwise form
+    ! Aop V Bop^T from source q into destination k.
+    ! The intermediate has the rows of k and the columns of q.
+    nr = mpiDimRight(q)
+    nl = mpiDimLeft(k)
+    group = merge(k,q,mpiNactive(k)>=mpiNactive(q))
+    base = mpiOffset(q)
+    src(1:lq,1:nr) => v(base+1:base+lq*nr)
+    !
+    ! Add Hleft V directly, or form C = Aop V for the tensor product.
+    if(.not.local)then
+       C(1:lk,1:nr) => work(1:lk*nr,1)
+       C = 0
+    endif
+    do j=1,nr
+       if(local)base = mpiOffset(k)+(j-1)*lk
+       do i=1,lk
+          do p=1,Aop%row(i)%size
+             col = Aop%row(i)%cols(p)
+             if(local)then
+                Hv(base+i) = Hv(base+i)+Aop%row(i)%cvals(p)*src(col,j)
+             else
+                C(i,j) = C(i,j)+Aop%row(i)%cvals(p)*src(col,j)
+             endif
+          enddo
+       enddo
+    enddo
+    !
+    ! Transpose V or C. A rank with no input columns can receive rows.
+    Ct(1:rq,1:nl) => work(1:rq*nl,2)
+    if(local)then
+       call vector_transpose_MPI(mpiBlockComm(q),lk,rq,src,Ct,mpiBlockParent)
+    else
+       call vector_transpose_MPI(mpiBlockComm(group),lk,rq,C,Ct,mpiBlockParent)
+       nullify(C)
+    endif
+    !
+    ! Multiply by Hright or Bop on local columns of the transpose.
+    Z(1:rk,1:nl) => work(1:rk*nl,1)
+    Z = 0
+    do j=1,nl
+       do i=1,rk
+          do p=1,Bop%row(i)%size
+             col = Bop%row(i)%cols(p)
+             Z(i,j) = Z(i,j)+Bop%row(i)%cvals(p)*Ct(col,j)
+          enddo
+       enddo
+    enddo
+    nullify(Ct)
+    !
+    ! Restore the destination layout and accumulate without conjugation.
+    W(1:lk,1:mpiDimRight(k)) => work(1:lk*mpiDimRight(k),2)
+    call vector_transpose_MPI(mpiBlockComm(k),rk,lk,Z,W,mpiBlockParent)
+    do j=1,mpiDimRight(k)
+       base = mpiOffset(k)+(j-1)*lk
+       Hv(base+1:base+lk) = Hv(base+1:base+lk)+W(:,j)
+    enddo
+  end subroutine contract_MPI_c
 
 
 END MODULE ED_FACTORIZED_HxV

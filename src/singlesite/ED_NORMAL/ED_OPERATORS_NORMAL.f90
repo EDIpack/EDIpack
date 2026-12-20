@@ -1,16 +1,13 @@
 MODULE ED_OPERATORS_NORMAL
   !:synopsis: Electronic Hamiltonians on both sides of a normal cut.
   USE SF_CONSTANTS,     only: zero
-  USE ED_INPUT_VARS,    only: bath_type,Nbath,ed_mode,ed_total_ud,g_ph,Norb,Nspin,xmu,hfmode,exc_field
-  USE ED_VARS_GLOBAL,   only: sector_map,dmft_bath,Ns,getBathStride,impHloc,mfHloc,spin_field,coulomb_sundry,&
-                              Uloc_internal,Ust_internal,Jh_internal,Jx_internal,Jp_internal
-  USE ED_AUX_FUNX,      only: c,cdg,binary_search,get_cut_bath_stride
-  USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_insert_element,sp_init_matrix
-  USE ED_BATH_REPLICA,  only: Hb,build_Hreplica,build_Hgeneral
-  USE ED_BLOCKS,        only: block
-  USE ED_OPERATORS,     only: init_local_operators,Hleft,Hright,Nso,Target
-  USE ED_OPERATORS,     only: A,B,init_operator_pair,get_block_parity,build_operator_adjoints,&
-                              build_left_creation,build_right_bath
+  USE ED_INPUT_VARS
+  USE ED_VARS_GLOBAL
+  USE ED_AUX_FUNX
+  USE ED_SPARSE_MATRIX
+  USE ED_BATH_REPLICA
+  USE ED_BLOCKS
+  USE ED_OPERATORS
   implicit none
   private
   !

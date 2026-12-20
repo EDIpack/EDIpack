@@ -8,9 +8,8 @@ MODULE ED_HAMILTONIAN_NORMAL
   !
   USE ED_MPI_NORMAL
   USE ED_HAMILTONIAN_NORMAL_FACTORIZED_HxV
-  USE ED_BLOCKS, only: block,build_block_permutation,fock_to_blocks
-  USE ED_BLOCKS, only: scatter_fock_MPI
-  USE ED_OPERATORS, only: profile_sector_storage
+  USE ED_BLOCKS
+  USE ED_OPERATORS
   USE ED_PROFILING
   implicit none
   private

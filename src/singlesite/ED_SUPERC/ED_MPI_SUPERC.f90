@@ -1,7 +1,7 @@
 MODULE ED_MPI_SUPERC
   USE ED_HAMILTONIAN_SUPERC_COMMON
-  USE ED_MPI, only: open_fock_MPI,close_fock_MPI
-  USE ED_BLOCKS, only: block,build_blocks,open_blocks_MPI,close_blocks_MPI,delete_blocks
+  USE ED_MPI
+  USE ED_BLOCKS
   implicit none
   private
   integer,parameter,public :: HXV_DENSE=0

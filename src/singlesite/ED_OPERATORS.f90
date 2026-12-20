@@ -1,11 +1,10 @@
 MODULE ED_OPERATORS
   !:synopsis: Local Hamiltonians and tensor factors for one active sector.
   USE SF_CONSTANTS, only: zero,one
-  USE ED_AUX_FUNX, only: c,cdg,binary_search
-  USE ED_SPARSE_MATRIX, only: sp_insert_element
-  USE ED_VARS_GLOBAL, only: sector_map
-  USE ED_BLOCKS, only: block,get_block_index
-  USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_init_matrix,sp_delete_matrix,sp_hconjg_matrix
+  USE ED_AUX_FUNX
+  USE ED_SPARSE_MATRIX
+  USE ED_VARS_GLOBAL
+  USE ED_BLOCKS
   implicit none
   private
   !
@@ -69,9 +68,7 @@ MODULE ED_OPERATORS
   public :: build_displacement
 contains
   subroutine profile_sector_storage(method,coupling)
-    USE ED_PROFILING, only: profile_metric
-    USE ED_VARS_GLOBAL, only: HXV_STORED,HXV_FACTORIZED,spH0,spH0d,spH0nd,&
-         spH0ups,spH0dws,spH0_ph,spH0e_eph,spH0ph_eph
+    USE ED_PROFILING
     integer,intent(in)                              :: method
     type(sparse_matrix_csr),allocatable,intent(in) :: coupling(:)
     integer(8)                                     :: nnz,bytes
@@ -119,7 +116,6 @@ contains
     end subroutine count_matrix
 
     subroutine count_rows(rows)
-      USE ED_SPARSE_MATRIX, only: sparse_row_csr
       type(sparse_row_csr),intent(in) :: rows(:)
       integer                         :: i
       !
@@ -137,8 +133,7 @@ contains
   end subroutine profile_sector_storage
 
   subroutine build_displacement(blocks,Nleft,G)
-    USE ED_INPUT_VARS, only: Norb,g_ph
-    USE ED_VARS_GLOBAL, only: Ns
+    USE ED_INPUT_VARS
     type(block),intent(in)                          :: blocks(:)
     integer,intent(in)                              :: Nleft
     type(sparse_matrix_csr),allocatable,intent(out) :: G(:)
