@@ -1,11 +1,11 @@
 MODULE ED_OPERATORS_NORMAL
   !:synopsis: Electronic Hamiltonians on both sides of a normal cut.
   USE SF_CONSTANTS,     only: zero
-  USE ED_INPUT_VARS,    only: bath_type,Nbath,ed_mode,ed_total_ud,Nph,Norb,Nspin,xmu,hfmode,exc_field
+  USE ED_INPUT_VARS,    only: bath_type,Nbath,ed_mode,ed_total_ud,g_ph,Norb,Nspin,xmu,hfmode,exc_field
   USE ED_VARS_GLOBAL,   only: sector_map,dmft_bath,Ns,getBathStride,impHloc,mfHloc,spin_field,coulomb_sundry,&
                               Uloc_internal,Ust_internal,Jh_internal,Jx_internal,Jp_internal
   USE ED_AUX_FUNX,      only: c,cdg,binary_search,get_cut_bath_stride
-  USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_insert_element
+  USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_insert_element,sp_init_matrix
   USE ED_BATH_REPLICA,  only: Hb,build_Hreplica,build_Hgeneral
   USE ED_BLOCKS,        only: block
   USE ED_OPERATORS,     only: init_local_operators,Hleft,Hright,Nso,Target
@@ -15,7 +15,7 @@ MODULE ED_OPERATORS_NORMAL
   private
   !
   ! After init_operators, supply the same normal blocks and the level
-  ! counts per spin from get_cut. Require total Up/Dw, Nph=0 and
+  ! counts per spin from get_cut. Require total Up/Dw and
   ! initialized one-body fields, bath and parsed interaction arrays.
   ! Hleft(k) contains the impurity, left bath and internal hybridization.
   ! Hright(k) contains only the right bath. Both are square CSR matrices
@@ -23,6 +23,11 @@ MODULE ED_OPERATORS_NORMAL
   ! Split replicas, spin-changing terms and inconsistent inputs stop.
   ! The caller supplies Hermitian couplings including reverse terms.
   public :: build_local_operators_normal
+  !
+  ! Return one replicated complex CSR coupling per left charge block.
+  ! Both spins use the same Hermitian impurity matrix g_ph(Norb,Norb).
+  ! Release each factor with sp_delete_matrix after the sector solve.
+  public :: build_displacement_normal
   !
   ! For the same initialized sector and cut, build the cross-cut
   ! factors once. For k=Target(io,q), A(io,q) maps q to k on L
@@ -138,6 +143,25 @@ contains
     enddo
   end subroutine build_local_operators_normal
   !
+  subroutine build_displacement_normal(blocks,G)
+    type(block),intent(in)                           :: blocks(:)
+    type(sparse_matrix_csr),allocatable,intent(out) :: G(:)
+    integer                                         :: q
+    !
+    if(.not.allocated(g_ph))error stop "build_displacement_normal: missing g_ph"
+    if(any(shape(g_ph)/=[Norb,Norb]))error stop "build_displacement_normal: invalid g_ph"
+#ifndef _CMPLX_NORMAL
+    if(any(aimag(g_ph)/=0d0))error stop "build_displacement_normal: enable CMPLX_NORMAL"
+#endif
+    !
+    ! The cut always contains the entire impurity on the left.
+    allocate(G(size(blocks)))
+    do q=1,size(blocks)
+       call sp_init_matrix(G(q),blocks(q)%DimLeft)
+       call add_one_body(G(q),blocks(q)%Left,spread(g_ph,3,2))
+    enddo
+  end subroutine build_displacement_normal
+  !
   subroutine check_impurity()
     integer :: line,orb(4),spin(4)
     !
@@ -176,7 +200,7 @@ contains
     type(block),intent(in) :: blocks(:)
     integer,intent(in)     :: Nleft,Nright
     !
-    if(ed_mode/="normal".or..not.ed_total_ud.or.Nph/=0)error stop "check_sector: invalid mode"
+    if(ed_mode/="normal".or..not.ed_total_ud)error stop "check_sector: invalid mode"
     if(Nspin<1.or.Nspin>2.or.Nbath<0)error stop "check_sector: invalid Nspin or Nbath"
     if(Nleft<Norb.or.Nright<0.or.Nleft+Nright/=Ns)error stop "check_sector: invalid cut"
     if(.not.allocated(Target))error stop "check_sector: no active sector"

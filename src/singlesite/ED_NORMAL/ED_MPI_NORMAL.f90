@@ -34,7 +34,8 @@ contains
   integer function normal_min_local(requested) result(required)
     integer,intent(in) :: requested
     !
-    required = merge(requested,1,MpiStatus.and.nonlocal_sector_normal())
+    required = merge(requested,1,MpiStatus.and.(nonlocal_sector_normal().or.&
+         normal_HxV_method(.false.)==HXV_FACTORIZED))
   end function normal_min_local
 
 
@@ -46,6 +47,20 @@ contains
     method = HXV_DENSE
     if(dense)return
     method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
+    ! Explicit phonon products retain the electronic cut for all slices.
+    if(Nph>0.and.ed_total_ud.and.ed_hxv_method=="factorized")then
+       method = HXV_FACTORIZED
+       return
+    endif
+    if(Nph>0.and.ed_total_ud.and.MpiSize==1)then
+       select case(ed_hxv_method)
+       case("direct")
+          method = HXV_DIRECT
+       case("stored")
+          method = HXV_STORED
+       end select
+       return
+    endif
     if(.not.nonlocal_sector_normal())return
     select case(ed_hxv_method)
     case("auto")
@@ -68,7 +83,9 @@ contains
     !
     layout = 0
     distribution = NORMAL_UPDW
-    if(MpiStatus.and.method/=HXV_DENSE.and.nonlocal_sector_normal())then
+    if(MpiStatus.and.method==HXV_FACTORIZED.and.Nph>0.and.MpiSize>1)then
+       distribution = NORMAL_BLOCKS
+    else if(MpiStatus.and.method/=HXV_DENSE.and.nonlocal_sector_normal())then
        distribution = merge(NORMAL_BLOCKS,NORMAL_FOCK,method==HXV_FACTORIZED)
     endif
     select case(distribution)
@@ -173,7 +190,7 @@ contains
     !
     if(normal_comm==MPI_COMM_NULL)return
     if(distribution==NORMAL_BLOCKS)then
-       write(LOGfile,*) "NORMAL blocks: rank, nl, nr, local size",MpiRank,nl,nr,mpiVecDim
+       write(LOGfile,*) "NORMAL blocks: rank, nl, nr, local size",MpiRank,nl,nr,mpiVecDim*DimPh
        return
     endif
     if(MpiMaster)write(LOGfile,*) "NORMAL distribution: ",merge("Fock ","Up/Dw",distribution==NORMAL_FOCK)

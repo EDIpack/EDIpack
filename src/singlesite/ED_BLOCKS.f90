@@ -34,6 +34,8 @@ MODULE ED_BLOCKS
     module procedure unpack_d,unpack_c
   end interface
   !
+  ! mpiVecDim and offsets refer to one electronic slice. Transfers
+  ! concatenate Nph+1 slices on each rank, phonon index slowest.
   ! Distribution and communication of electronic blocks.
   !
   integer             :: nproc=0
@@ -120,7 +122,7 @@ contains
     integer                                          :: Q
     !
     ! Check the electronic sector and cut before allocating maps.
-    if(Nph/=0)error stop "build_blocks: requires Nph=0"
+    if(Nph/=0.and.ed_mode/="normal")error stop "build_blocks: requires Nph=0"
     if(Nleft<Norb.or.Nleft<1.or.Nleft>Ns)error stop "build_blocks: invalid Nleft"
     if(Nright/=Ns-Nleft)error stop "build_blocks: invalid Nright"
     if(.not.allocated(getDim))error stop "build_blocks: getDim not initialized"
@@ -131,7 +133,7 @@ contains
       if(.not.ed_total_ud)error stop "build_blocks: normal requires ed_total_ud=T"
       if(Ns_ud/=1.or.Ns_orb/=Ns)error stop "build_blocks: invalid normal setup"
       if(Ns>=bit_size(0))error stop "build_blocks: Ns exceeds normal Fock code capacity"
-      call build_blocks_normal(isector,Nleft,Nright,getDim(isector),blocks)
+      call build_blocks_normal(isector,Nleft,Nright,getDim(isector)/(Nph+1),blocks)
       !
     case("superc")
       if(.not.allocated(getSz))error stop "build_blocks: getSz not initialized"
@@ -373,7 +375,7 @@ contains
     logical,allocatable              :: seen(:)
     !
     ! Check the sector and the global Fock map.
-    if(Nph/=0)error stop "build_block_permutation: unsupported sector"
+    if(Nph/=0.and.ed_mode/="normal")error stop "build_block_permutation: unsupported sector"
     select case(ed_mode)
     case("normal")
       if(.not.ed_total_ud)error stop "build_block_permutation: normal requires ed_total_ud=T"
@@ -438,12 +440,13 @@ contains
     integer,intent(in)              :: nleft
     integer,allocatable,intent(out) :: perm(:)
     logical,allocatable             :: seen(:)
-    integer                         :: k,f,i,sgn,lu,ld,ru,rd,iu,id,dup
+    integer                         :: k,f,i,sgn,lu,ld,ru,rd,iu,id,dup,n,shift
     !
     ! Validate the original Up-fast sector.
     call check_normal_maps(basis%H,basis%DimEl,[basis%Nup,basis%Ndw],Ns)
     dup = size(basis%H(1)%map)
-    allocate(perm(basis%DimEl),seen(basis%DimEl))
+    n = basis%DimEl
+    allocate(perm(n*(Nph+1)),seen(n))
     seen = .false.
     f = 0
     !
@@ -474,7 +477,11 @@ contains
         enddo
       end associate
     enddo
-    if(f/=size(perm))error stop "normal_permutation: incomplete sector"
+    if(f/=n)error stop "normal_permutation: incomplete sector"
+    ! Phonons commute with the electronic permutation.
+    do shift=n,n*Nph,n
+       perm(shift+1:shift+n) = perm(:n)+sign(shift,perm(:n))
+    enddo
   end subroutine normal_permutation
   !
   subroutine check_normal_maps(maps,Dim,Q,nlevels)
@@ -598,7 +605,11 @@ contains
     integer,intent(out)    :: comm,layout(2)
     integer                :: active,dmin,dmax,color,ierr
     !
-    call plan_blocks_MPI(blocks,MpiSize,required,active,dmin,dmax)
+    ! Each local column carries the complete oscillator basis.
+    if(required<1)error stop "open_blocks_MPI: invalid minimum"
+    call plan_blocks_MPI(blocks,MpiSize,1+(required-1)/(Nph+1),active,dmin,dmax)
+    dmin = dmin*(Nph+1)
+    dmax = dmax*(Nph+1)
     if(active==0)error stop "open_blocks_MPI: insufficient sector dimension"
     layout = [nl,active]
     mpiAllThreads = active==MpiSize
@@ -707,18 +718,18 @@ contains
     integer,intent(in) :: ng,nl
     !
     if(parent==MPI_COMM_NULL)error stop "check_vectors: missing MPI layout"
-    if(nl/=mpiVecDim)error stop "check_vectors: wrong local size"
-    if(ng/=merge(sum(left*right),0,rank_id==0))error stop "check_vectors: wrong global size"
+    if(nl/=mpiVecDim*(Nph+1))error stop "check_vectors: wrong local size"
+    if(ng/=merge(sum(left*right)*(Nph+1),0,rank_id==0))error stop "check_vectors: wrong global size"
   end subroutine check_vectors
 
-  subroutine partition(q,counts,displs)
-    integer,intent(in)  :: q
+  subroutine partition(q,counts,displs,shift)
+    integer,intent(in)  :: q,shift
     integer,intent(out) :: counts(0:),displs(0:)
     integer             :: p
     !
     do p=0,nproc-1
        counts(p) = left(q)*local_extent_MPI(right(q),nproc,p)
-       displs(p) = offset(q)+left(q)*(p*(right(q)/nproc)+min(p,mod(right(q),nproc)))
+       displs(p) = shift+offset(q)+left(q)*(p*(right(q)/nproc)+min(p,mod(right(q),nproc)))
     enddo
   end subroutine partition
 

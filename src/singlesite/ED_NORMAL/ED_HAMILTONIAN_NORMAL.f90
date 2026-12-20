@@ -101,13 +101,14 @@ contains
 #endif
        if(ed_total_ud)then
           spHtimesV_p => directMatVec_normal_main
-          if(MpiStatus)spHtimesV_p => directMatVec_MPI_normal_main
+          ! With one rank the full phonon vector is already in Fock order.
+          if(MpiStatus.and.(Nph==0.or.MpiSize>1))spHtimesV_p => directMatVec_MPI_normal_main
        else
           spHtimesV_p => directMatVec_normal_orbs
           if(MpiStatus)spHtimesV_p => directMatVec_MPI_normal_orbs
        endif
     case(HXV_FACTORIZED)
-       if(MpiStatus)then
+       if(allocated(blocks))then
           call build_normal_factors_MPI(blocks,nl,nr)
           spHtimesV_p => factorizedMatVec_MPI_normal_main
        else
@@ -199,7 +200,7 @@ contains
     if(allocated(blocks))then
        if(Hsector%index/=isector)error stop "vecDim_Hv_sector_normal: wrong sector"
        vecDim = 0
-       if(normal_comm/=MPI_COMM_NULL)vecDim = mpiVecDim
+       if(normal_comm/=MPI_COMM_NULL)vecDim = mpiVecDim*DimPh
        return
     endif
     call get_DimUp(isector,DimUps) ; DimUp = product(DimUps)
