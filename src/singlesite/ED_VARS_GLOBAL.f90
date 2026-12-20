@@ -269,7 +269,7 @@ MODULE ED_VARS_GLOBAL
   !Frequency and time arrays:
   !=========================================================
   real(8),dimension(:),allocatable                   :: wm,tau,wr,vm,vr,times
-  real(8)                                           :: dtimes
+  real(8)                                            :: dtimes
 
 
   !Impurity operators

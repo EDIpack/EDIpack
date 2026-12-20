@@ -2,7 +2,7 @@ MODULE ED_FACTORIZED_HxV
   !:synopsis: Serial and MPI contractions on electronic blocks, left index fast.
   USE iso_fortran_env,  only: int64
   !
-  USE ED_SPARSE_MATRIX, only: sparse_matrix_csr
+  USE ED_SPARSE_MATRIX
   USE ED_BLOCKS,        only: block
   USE ED_OPERATORS,     only: HL=>Hleft,HR=>Hright,A,B,Target,Nterms
   USE ED_BLOCKS,        only: check_block_MPI,mpiDimLeft,mpiDimRight,mpiOffset,mpiVecDim,mpiDim,mpiDimT,mpiNactive,mpiBlockComm
@@ -50,6 +50,8 @@ MODULE ED_FACTORIZED_HxV
 
 
 
+  integer,allocatable  :: columns(:)
+  type(sparse_matrix_csr),allocatable,protected,public :: coupling(:)
 
 
   ! Initialize after building all ED_OPERATORS for blocks(:).
@@ -70,21 +72,21 @@ MODULE ED_FACTORIZED_HxV
   public :: spMatVec_factorized_MPI_c
   public :: apply_local_MPI_direct
   public :: apply_AxB_MPI_direct
-
-
-
-  type(sparse_matrix_csr),allocatable,protected,public :: coupling(:)
-  integer,allocatable                 :: columns(:)
-  ! SUPERC and NONSU2 share the complex left displacement operator.
-  ! After electronic setup pass the cut nl and one local right width
-  ! per block (full widths in serial). Invalid widths or maps stop.
-  ! For Nph>0 release the replicated factors with delete_displacement.
-  public :: init_displacement,delete_displacement
-  ! Compute Hv from v, both of length Nloc in Nph+1 block slices.
-  ! Distributed calls are collective on active ranks. Only electronic
-  ! products communicate. Incompatible slice lengths stop.
+  !
+  public :: init_displacement
+  public :: delete_displacement
   public :: apply_complex_slices
+    
+
+
+
+
+
+
 contains
+
+
+
   subroutine init_displacement(blocks,nl,widths)
     USE ED_OPERATORS, only: build_displacement
     type(block),intent(in) :: blocks(:)
@@ -97,15 +99,18 @@ contains
   end subroutine init_displacement
 
   subroutine delete_displacement()
-    USE ED_SPARSE_MATRIX, only: sp_delete_matrix
     integer :: q
-    !
     if(.not.allocated(coupling))return
     do q=1,size(coupling)
        call sp_delete_matrix(coupling(q))
     enddo
     deallocate(coupling,columns)
   end subroutine delete_displacement
+
+
+
+
+
 
   subroutine apply_complex_slices(Nloc,v,Hv,distributed)
     USE ED_INPUT_VARS, only: Nph,w0_ph,A_ph
@@ -287,6 +292,11 @@ contains
     enddo
   end subroutine apply_factorized_HxV_d
 
+
+
+
+
+
   subroutine apply_local_direct_d(Hleft,Hright,offset,v,Hv)
     type(sparse_matrix_csr),intent(in) :: Hleft,Hright
     integer,intent(in)                 :: offset
@@ -341,6 +351,12 @@ contains
        enddo
     enddo
   end subroutine local_kernel_d
+
+
+
+
+
+
 
   subroutine apply_AxB_direct_d(Aop,Bop,row_offset,col_offset,v,Hv)
     type(sparse_matrix_csr),intent(in) :: Aop,Bop
@@ -438,6 +454,13 @@ contains
     enddo
   end subroutine apply_factorized_HxV_c
 
+
+
+
+
+
+
+
   subroutine apply_local_direct_c(Hleft,Hright,offset,v,Hv)
     type(sparse_matrix_csr),intent(in) :: Hleft,Hright
     integer,intent(in)                 :: offset
@@ -492,6 +515,13 @@ contains
        enddo
     enddo
   end subroutine local_kernel_c
+
+
+
+
+
+
+
 
   subroutine apply_AxB_direct_c(Aop,Bop,row_offset,col_offset,v,Hv)
     type(sparse_matrix_csr),intent(in) :: Aop,Bop
@@ -593,6 +623,11 @@ contains
     endif
   end subroutine init_factorized_HxV_MPI
 
+
+
+
+
+  
   integer function workspace_size(Aop,Bop,k,q) result(n)
     type(sparse_matrix_csr),intent(in) :: Aop,Bop
     integer,intent(in)                 :: k,q
