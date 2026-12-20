@@ -73,7 +73,90 @@ MODULE ED_FACTORIZED_HxV
 
 
 
+  type(sparse_matrix_csr),allocatable :: coupling(:)
+  integer,allocatable                 :: columns(:)
+  ! SUPERC and NONSU2 share the complex left displacement operator.
+  ! After electronic setup pass the cut nl and one local right width
+  ! per block (full widths in serial). Invalid widths or maps stop.
+  ! For Nph>0 release the replicated factors with delete_displacement.
+  public :: init_displacement,delete_displacement
+  ! Compute Hv from v, both of length Nloc in Nph+1 block slices.
+  ! Distributed calls are collective on active ranks. Only electronic
+  ! products communicate. Incompatible slice lengths stop.
+  public :: apply_complex_slices
 contains
+  subroutine init_displacement(blocks,nl,widths)
+    USE ED_OPERATORS, only: build_displacement
+    type(block),intent(in) :: blocks(:)
+    integer,intent(in)     :: nl,widths(:)
+    !
+    if(size(widths)/=size(blocks).or.any(widths<0))&
+         error stop "init_displacement: invalid widths"
+    call build_displacement(blocks,nl,coupling)
+    columns = widths
+  end subroutine init_displacement
+
+  subroutine delete_displacement()
+    USE ED_SPARSE_MATRIX, only: sp_delete_matrix
+    integer :: q
+    !
+    if(.not.allocated(coupling))return
+    do q=1,size(coupling)
+       call sp_delete_matrix(coupling(q))
+    enddo
+    deallocate(coupling,columns)
+  end subroutine delete_displacement
+
+  subroutine apply_complex_slices(Nloc,v,Hv,distributed)
+    USE ED_INPUT_VARS, only: Nph,w0_ph,A_ph
+    integer,intent(in)     :: Nloc
+    logical,intent(in)     :: distributed
+    complex(8),intent(in)  :: v(Nloc)
+    complex(8),intent(out) :: Hv(Nloc)
+    integer    :: n,m,lo,hi,q,r,i,j,p,base
+    real(8)    :: weight
+    complex(8) :: val
+    !
+    if(mod(Nloc,Nph+1)/=0)error stop "apply_complex_slices: invalid Nloc"
+    m = Nloc/(Nph+1)
+    !
+    ! Complete all electronic slices before coupling neighbours.
+    do n=0,Nph
+       lo = n*m+1
+       hi = lo+m-1
+       if(distributed)then
+          call apply_factorized_HxV_MPI(v(lo:hi),Hv(lo:hi))
+       else
+          call apply_factorized_HxV(v(lo:hi),Hv(lo:hi))
+       endif
+       if(Nph==0)return
+       Hv(lo:hi) = Hv(lo:hi)+w0_ph*n*v(lo:hi)
+    enddo
+    !
+    ! The same Hermitian G acts on both oscillator transitions.
+    do n=1,Nph
+       weight = sqrt(dble(n))
+       base = (n-1)*m
+       do q=1,size(coupling)
+          associate(G=>coupling(q))
+            do r=1,columns(q)
+               do i=1,G%Nrow
+                  Hv(base+i) = Hv(base+i)+weight*A_ph*v(base+m+i)
+                  Hv(base+m+i) = Hv(base+m+i)+weight*A_ph*v(base+i)
+                  do p=1,G%row(i)%size
+                     j = G%row(i)%cols(p)
+                     val = weight*G%row(i)%cvals(p)
+                     Hv(base+i) = Hv(base+i)+val*v(base+m+j)
+                     Hv(base+m+i) = Hv(base+m+i)+val*v(base+j)
+                  enddo
+               enddo
+               base = base+G%Nrow
+            enddo
+          end associate
+       enddo
+    enddo
+  end subroutine apply_complex_slices
+
 
 
 

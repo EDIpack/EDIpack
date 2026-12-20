@@ -59,7 +59,50 @@ MODULE ED_OPERATORS
      module procedure build_right_bath_normal
   end interface
   public :: build_left_creation,build_right_bath
+  ! Return one replicated CSR for sum_ab,s g_ph(a,b) d^+_as d_bs
+  ! per left block. Nleft counts sites per spin including the impurity.
+  ! Missing couplings or transitions outside the N or Sz block stop.
+  ! Release each factor with sp_delete_matrix. No MPI calls.
+  public :: build_displacement
 contains
+  subroutine build_displacement(blocks,Nleft,G)
+    USE ED_INPUT_VARS, only: Norb,g_ph
+    USE ED_VARS_GLOBAL, only: Ns
+    type(block),intent(in)                          :: blocks(:)
+    integer,intent(in)                              :: Nleft
+    type(sparse_matrix_csr),allocatable,intent(out) :: G(:)
+    integer                                         :: q,s,a,b,i,j,m,k,l
+    real(8)                                         :: sg1,sg2
+    !
+    if(Nleft<Norb.or.Nleft>Ns)error stop "build_displacement: invalid Nleft"
+    if(.not.allocated(g_ph))error stop "build_displacement: missing g_ph"
+    if(any(shape(g_ph)/=[Norb,Norb]))error stop "build_displacement: invalid g_ph"
+    !
+    ! Apply the hopping to ket i. Both spin channels preserve N and Sz.
+    allocate(G(size(blocks)))
+    do q=1,size(blocks)
+       call sp_init_matrix(G(q),blocks(q)%DimLeft)
+       associate(Map=>blocks(q)%Left(1)%map)
+         do i=1,size(Map)
+            m = Map(i)
+            do s=0,Nleft,Nleft
+               do b=1,Norb
+                  if(.not.btest(m,s+b-1))cycle
+                  call c(s+b,m,k,sg1)
+                  do a=1,Norb
+                     if(g_ph(a,b)==zero.or.btest(k,s+a-1))cycle
+                     call cdg(s+a,k,l,sg2)
+                     j = binary_search(Map,l)
+                     if(j==0)error stop "build_displacement: missing ket"
+                     call sp_insert_element(G(q),g_ph(a,b)*sg1*sg2,j,i)
+                  enddo
+               enddo
+            enddo
+         enddo
+       end associate
+    enddo
+  end subroutine build_displacement
+
   subroutine build_left_creation_single(Op,MapI,MapF,site,parity)
     type(sparse_matrix_csr),intent(inout) :: Op
     integer,intent(in)                    :: MapI(:),MapF(:),site,parity

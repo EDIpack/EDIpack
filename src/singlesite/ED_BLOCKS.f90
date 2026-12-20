@@ -122,7 +122,6 @@ contains
     integer                                          :: Q
     !
     ! Check the electronic sector and cut before allocating maps.
-    if(Nph/=0.and.ed_mode=="nonsu2")error stop "build_blocks: requires Nph=0"
     if(Nleft<Norb.or.Nleft<1.or.Nleft>Ns)error stop "build_blocks: invalid Nleft"
     if(Nright/=Ns-Nleft)error stop "build_blocks: invalid Nright"
     if(.not.allocated(getDim))error stop "build_blocks: getDim not initialized"
@@ -152,7 +151,7 @@ contains
       !
       Q = getN(isector)
       if(Q<0.or.Q>2*Ns)error stop "build_blocks: invalid N"
-      call build_blocks_nonsu2(Q,Nleft,Nright,getDim(isector),blocks)
+      call build_blocks_nonsu2(Q,Nleft,Nright,getDim(isector)/(Nph+1),blocks)
       !
     case default
       error stop "build_blocks: unsupported ed_mode"
@@ -375,7 +374,6 @@ contains
     logical,allocatable              :: seen(:)
     !
     ! Check the sector and the global Fock map.
-    if(Nph/=0.and.ed_mode=="nonsu2")error stop "build_block_permutation: unsupported sector"
     select case(ed_mode)
     case("normal")
       if(.not.ed_total_ud)error stop "build_block_permutation: normal requires ed_total_ud=T"

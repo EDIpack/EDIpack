@@ -125,7 +125,7 @@ contains
     if(allocated(blocks))then
        if(Hsector%index/=isector)error stop "vecDim_Hv_sector_nonsu2: wrong sector"
        vecDim = 0
-       if(nonsu2_comm/=MPI_COMM_NULL)vecDim = mpiVecDim
+       if(nonsu2_comm/=MPI_COMM_NULL)vecDim = mpiVecDim*DimPh
        return
     endif
     Dim  = getdim(isector)

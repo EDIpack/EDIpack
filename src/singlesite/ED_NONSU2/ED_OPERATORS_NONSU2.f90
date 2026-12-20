@@ -1,6 +1,6 @@
 MODULE ED_OPERATORS_NONSU2
   USE SF_CONSTANTS,     only: zero,one,xi
-  USE ED_INPUT_VARS,    only: bath_type,Nbath,ed_mode,Nph,Norb,Nspin,xmu,hfmode,exc_field
+  USE ED_INPUT_VARS,    only: bath_type,Nbath,ed_mode,Norb,Nspin,xmu,hfmode,exc_field
   USE ED_VARS_GLOBAL,   only: dmft_bath,Ns,impHloc,mfHloc,spin_field,coulomb_sundry,&
                               Uloc_internal,Ust_internal,Jh_internal,Jx_internal,Jp_internal
   USE ED_AUX_FUNX,      only: bdecomp,c,cdg,binary_search,get_cut_bath_stride
@@ -18,7 +18,7 @@ MODULE ED_OPERATORS_NONSU2
   ! at fixed N, with Nleft and Nright levels per spin. Then build
   ! the crossing A,B pairs and their adjoints for the same cut.
   ! Uses the initialized impurity and bath on each rank, no MPI.
-  ! Invalid cuts, phonons and incompatible bath shapes stop.
+  ! Invalid cuts and incompatible bath shapes stop.
   public :: build_local_operators_nonsu2
   public :: build_hybridization_operators_nonsu2
 contains
@@ -55,7 +55,7 @@ contains
     complex(8),intent(out) :: V(2,2,Norb,Nbath)
     integer                :: p,s
     !
-    if(ed_mode/="nonsu2".or.Nspin/=2.or.Nph/=0)error stop "setup_links: invalid sector"
+    if(ed_mode/="nonsu2".or.Nspin/=2)error stop "setup_links: invalid sector"
     if(nl<Norb.or.nr<0.or.nl+nr/=Ns.or.Nbath<0)error stop "setup_links: invalid cut"
     if(.not.allocated(Target))error stop "setup_links: no active sector"
     if(Nso/=2*Norb.or.size(Target,2)/=size(blocks))error stop "setup_links: inconsistent blocks"

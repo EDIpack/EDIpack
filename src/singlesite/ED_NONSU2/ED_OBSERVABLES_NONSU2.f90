@@ -667,7 +667,7 @@ subroutine local_energy_nonsu2()
               ed_Eph = ed_Eph + (iph-1)*w0_ph*gs_weight
               !Diagonal part
               do iorb=1,Norb
-                 ed_Eeph = ed_Eeph + g_ph(iorb,iorb)*(nup(iorb)+ndw(iorb))
+                 ed_Eeph = ed_Eeph + g_ph(iorb,iorb)*(nup(iorb)+ndw(iorb))*gs_weight
               enddo
               ! UP
               do iorb=1,Norb

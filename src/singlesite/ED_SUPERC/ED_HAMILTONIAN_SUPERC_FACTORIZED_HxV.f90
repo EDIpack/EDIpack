@@ -1,20 +1,17 @@
 MODULE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV
   !:synopsis: Factorized SUPERC Hamiltonian in native block order.
-  USE ED_INPUT_VARS, only: Norb,ed_mode,Nph,w0_ph,A_ph
+  USE ED_INPUT_VARS, only: Norb,ed_mode,Nph
   USE ED_AUX_FUNX, only: get_cut
   USE ED_BLOCKS, only: block,build_blocks,delete_blocks
   USE ED_OPERATORS, only: init_operators,delete_operators
   USE ED_OPERATORS_SUPERC, only: build_local_operators_superc,build_hybridization_operators_superc
-  USE ED_FACTORIZED_HxV, only: init_factorized_HxV,delete_factorized_HxV,apply_factorized_HxV
+  USE ED_FACTORIZED_HxV, only: init_factorized_HxV,delete_factorized_HxV
+  USE ED_FACTORIZED_HxV, only: init_displacement,delete_displacement,apply_complex_slices
   USE MPI, only: MPI_COMM_NULL
   USE ED_BLOCKS, only: mpiDimRight,open_blocks_MPI,close_blocks_MPI
-  USE ED_FACTORIZED_HxV, only: init_factorized_HxV_MPI,delete_factorized_HxV_MPI,apply_factorized_HxV_MPI
-  USE ED_OPERATORS_SUPERC, only: build_displacement_superc
-  USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_delete_matrix
+  USE ED_FACTORIZED_HxV, only: init_factorized_HxV_MPI,delete_factorized_HxV_MPI
   implicit none
   private
-  type(sparse_matrix_csr),allocatable :: coupling(:)
-  integer,allocatable                 :: columns(:)
   logical,parameter :: is_complex=.true.
   !
   ! Build operators for an initialized electronic sector. Return the
@@ -57,10 +54,7 @@ contains
     !
     call build_superc_operators(blocks,nl,nr)
     call init_factorized_HxV(blocks,is_complex)
-    if(Nph>0)then
-       call build_displacement_superc(blocks,nl,coupling)
-       columns = blocks%DimRight
-    endif
+    if(Nph>0)call init_displacement(blocks,nl,blocks%DimRight)
   end subroutine ed_buildH_factorized_superc
 
 
@@ -80,21 +74,9 @@ contains
     !
     call build_superc_operators(blocks,nl,nr)
     call init_factorized_HxV_MPI(blocks,is_complex)
-    if(Nph>0)then
-       call build_displacement_superc(blocks,nl,coupling)
-       columns = mpiDimRight
-    endif
+    if(Nph>0)call init_displacement(blocks,nl,mpiDimRight)
   end subroutine build_superc_factors_MPI
 
-  subroutine delete_displacement()
-    integer :: q
-    !
-    if(.not.allocated(coupling))return
-    do q=1,size(coupling)
-       call sp_delete_matrix(coupling(q))
-    enddo
-    deallocate(coupling,columns)
-  end subroutine delete_displacement
 
   subroutine delete_superc_factors_MPI()
     call delete_displacement()
@@ -124,63 +106,15 @@ contains
     integer    :: Nloc
     complex(8) :: v(Nloc),Hv(Nloc)
     !
-    call apply_superc_slices(Nloc,v,Hv,.false.)
+    call apply_complex_slices(Nloc,v,Hv,.false.)
   end subroutine factorizedMatVec_superc_main
 
-  subroutine apply_superc_slices(Nloc,v,Hv,distributed)
-    integer,intent(in)     :: Nloc
-    logical,intent(in)     :: distributed
-    complex(8),intent(in)  :: v(Nloc)
-    complex(8),intent(out) :: Hv(Nloc)
-    integer    :: n,m,lo,hi,q,r,i,j,p,base
-    real(8)    :: weight
-    complex(8) :: val
-    !
-    if(mod(Nloc,Nph+1)/=0)error stop "apply_superc_slices: invalid Nloc"
-    m = Nloc/(Nph+1)
-    !
-    ! Complete all electronic slices before coupling neighbours.
-    do n=0,Nph
-       lo = n*m+1
-       hi = lo+m-1
-       if(distributed)then
-          call apply_factorized_HxV_MPI(v(lo:hi),Hv(lo:hi))
-       else
-          call apply_factorized_HxV(v(lo:hi),Hv(lo:hi))
-       endif
-       if(Nph==0)return
-       Hv(lo:hi) = Hv(lo:hi)+w0_ph*n*v(lo:hi)
-    enddo
-    !
-    ! The same Hermitian G acts on both oscillator transitions.
-    do n=1,Nph
-       weight = sqrt(dble(n))
-       base = (n-1)*m
-       do q=1,size(coupling)
-          associate(G=>coupling(q))
-            do r=1,columns(q)
-               do i=1,G%Nrow
-                  Hv(base+i) = Hv(base+i)+weight*A_ph*v(base+m+i)
-                  Hv(base+m+i) = Hv(base+m+i)+weight*A_ph*v(base+i)
-                  do p=1,G%row(i)%size
-                     j = G%row(i)%cols(p)
-                     val = weight*G%row(i)%cvals(p)
-                     Hv(base+i) = Hv(base+i)+val*v(base+m+j)
-                     Hv(base+m+i) = Hv(base+m+i)+val*v(base+j)
-                  enddo
-               enddo
-               base = base+G%Nrow
-            enddo
-          end associate
-       enddo
-    enddo
-  end subroutine apply_superc_slices
 
   subroutine factorizedMatVec_MPI_superc_main(Nloc,v,Hv)
     integer    :: Nloc
     complex(8) :: v(Nloc),Hv(Nloc)
     !
-    call apply_superc_slices(Nloc,v,Hv,.true.)
+    call apply_complex_slices(Nloc,v,Hv,.true.)
   end subroutine factorizedMatVec_MPI_superc_main
 
 END MODULE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV

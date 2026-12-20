@@ -1,14 +1,15 @@
 MODULE ED_HAMILTONIAN_NONSU2_FACTORIZED_HxV
   !:synopsis: Factorized NONSU2 Hamiltonian in native block order.
-  USE ED_INPUT_VARS, only: Norb,ed_mode
+  USE ED_INPUT_VARS, only: Norb,ed_mode,Nph
   USE ED_AUX_FUNX, only: get_cut
   USE ED_BLOCKS, only: block,build_blocks,delete_blocks
   USE ED_OPERATORS, only: init_operators,delete_operators
   USE ED_OPERATORS_NONSU2, only: build_local_operators_nonsu2,build_hybridization_operators_nonsu2
-  USE ED_FACTORIZED_HxV, only: init_factorized_HxV,delete_factorized_HxV,apply_factorized_HxV
+  USE ED_FACTORIZED_HxV, only: init_factorized_HxV,delete_factorized_HxV
+  USE ED_FACTORIZED_HxV, only: init_displacement,delete_displacement,apply_complex_slices
   USE MPI, only: MPI_COMM_NULL
-  USE ED_BLOCKS, only: open_blocks_MPI,close_blocks_MPI
-  USE ED_FACTORIZED_HxV, only: init_factorized_HxV_MPI,delete_factorized_HxV_MPI,apply_factorized_HxV_MPI
+  USE ED_BLOCKS, only: mpiDimRight,open_blocks_MPI,close_blocks_MPI
+  USE ED_FACTORIZED_HxV, only: init_factorized_HxV_MPI,delete_factorized_HxV_MPI
   implicit none
   private
   logical,parameter :: is_complex=.true.
@@ -23,6 +24,8 @@ MODULE ED_HAMILTONIAN_NONSU2_FACTORIZED_HxV
   ! The caller owns the initialized block layout and communicator.
   public :: build_nonsu2_factors_MPI,delete_nonsu2_factors_MPI
   !
+  ! Serial and local MPI vectors contain Nph+1 electronic slices, phonon index last.
+  ! All levels of a local column share one owner. Only electronic terms communicate.
   ! Compute Hv from v in block order, left index fastest. Nloc is
   ! the full serial size or the local size on active MPI ranks.
   ! The shared kernels check the initialized layout and vector size.
@@ -51,6 +54,7 @@ contains
     !
     call build_nonsu2_operators(blocks,nl,nr)
     call init_factorized_HxV(blocks,is_complex)
+    if(Nph>0)call init_displacement(blocks,nl,blocks%DimRight)
   end subroutine ed_buildH_factorized_nonsu2
 
 
@@ -70,9 +74,11 @@ contains
     !
     call build_nonsu2_operators(blocks,nl,nr)
     call init_factorized_HxV_MPI(blocks,is_complex)
+    if(Nph>0)call init_displacement(blocks,nl,mpiDimRight)
   end subroutine build_nonsu2_factors_MPI
 
   subroutine delete_nonsu2_factors_MPI()
+    call delete_displacement()
     call delete_factorized_HxV_MPI()
     call delete_operators()
   end subroutine delete_nonsu2_factors_MPI
@@ -87,6 +93,7 @@ contains
           call close_blocks_MPI(comm)
        endif
     else
+       call delete_displacement()
        call delete_factorized_HxV()
        call delete_operators()
     endif
@@ -98,14 +105,14 @@ contains
     integer    :: Nloc
     complex(8) :: v(Nloc),Hv(Nloc)
     !
-    call apply_factorized_HxV(v,Hv)
+    call apply_complex_slices(Nloc,v,Hv,.false.)
   end subroutine factorizedMatVec_nonsu2_main
 
   subroutine factorizedMatVec_MPI_nonsu2_main(Nloc,v,Hv)
     integer    :: Nloc
     complex(8) :: v(Nloc),Hv(Nloc)
     !
-    call apply_factorized_HxV_MPI(v,Hv)
+    call apply_complex_slices(Nloc,v,Hv,.true.)
   end subroutine factorizedMatVec_MPI_nonsu2_main
 
 END MODULE ED_HAMILTONIAN_NONSU2_FACTORIZED_HxV

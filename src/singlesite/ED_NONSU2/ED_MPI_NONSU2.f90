@@ -19,7 +19,7 @@ MODULE ED_MPI_NONSU2
 
 contains
 
-  ! Dense matrices retain Fock order. Serial auto and phonon sectors
+  ! Dense matrices retain Fock order. Serial auto and phonon auto
   ! follow ed_sparse_H. Electronic MPI auto uses block factorization.
   integer function nonsu2_HxV_method(dense) result(method)
     logical,intent(in) :: dense
@@ -27,7 +27,7 @@ contains
     method = HXV_DENSE
     if(dense)return
     method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
-    if(Nph/=0)return
+    if(Nph/=0.and.MpiStatus.and.ed_hxv_method/="factorized")return
     select case(ed_hxv_method)
     case("auto")
        if(MpiStatus)method = HXV_FACTORIZED
@@ -51,7 +51,7 @@ contains
     mpiAllThreads = .true.
     nonsu2_comm = MpiComm
     if(MpiStatus.and.method/=HXV_DENSE)then
-       if(Nph/=0)then
+       if(Nph/=0.and.method/=HXV_FACTORIZED)then
           ! The serial phonon kernel owns the full vector on rank zero.
           phonon_sector = .true.
           mpiAllThreads = MpiSize==1
@@ -106,7 +106,7 @@ contains
   subroutine print_nonsu2_MPI()
     if(nonsu2_comm==MPI_COMM_NULL)return
     if(allocated(blocks))then
-       write(LOGfile,*) "NONSU2 blocks: rank, nl, nr, local size",MpiRank,nl,nr,mpiVecDim
+       write(LOGfile,*) "NONSU2 blocks: rank, nl, nr, local size",MpiRank,nl,nr,mpiVecDim*DimPh
     else
        write(LOGfile,*) "NONSU2 Fock: rank, first, last, local size",MpiRank,MpiIstart,MpiIend,MpiQ+MpiR
     endif

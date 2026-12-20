@@ -138,6 +138,8 @@ contains
 
        if(DimPh>1) then
           !PHONON TERMS
+          ! Oscillator and density terms preserve the electronic row.
+          i_el = j_el
           include "direct/HxV_ph.f90"
           !ELECTRON-PHONON INTERACTION
           include "direct/HxV_eph.f90"

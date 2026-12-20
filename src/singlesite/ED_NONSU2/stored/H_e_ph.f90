@@ -50,7 +50,7 @@ do i=MpiIstart,MpiIend
                 j_el = binary_search(Hsector%H(1)%map,k2)
                 ! N.B.here iph = n+1
                 if(iph < DimPh) then !bdg = sum_n |n+1> sqrt(n+1) <n|
-                    htmp = g_ph(iorb,jorb)*sg1*sg2*sqrt(dble(iph))
+                    htmp = conjg(g_ph(iorb,jorb))*sg1*sg2*sqrt(dble(iph))
                     j = j_el + (iph)*DimEl
                     select case(MpiStatus)
                         case (.true.)
@@ -60,7 +60,7 @@ do i=MpiIstart,MpiIend
                     end select
                 endif
                 if(iph > 1) then !b = sum_n |n-1> sqrt(n) <n|
-                    htmp = g_ph(iorb,jorb)*sg1*sg2*sqrt(dble(iph-1))
+                    htmp = conjg(g_ph(iorb,jorb))*sg1*sg2*sqrt(dble(iph-1))
                     j = j_el + (iph-2)*DimEl
                     select case(MpiStatus)
                         case (.true.)
@@ -83,7 +83,7 @@ do i=MpiIstart,MpiIend
                 j_el = binary_search(Hsector%H(1)%map,k2)
                 ! N.B.here iph = n+1
                 if(iph < DimPh) then !bdg = sum_n |n+1> sqrt(n+1) <n|
-                    htmp = g_ph(iorb,jorb)*sg1*sg2*sqrt(dble(iph))
+                    htmp = conjg(g_ph(iorb,jorb))*sg1*sg2*sqrt(dble(iph))
                     j = j_el + (iph)*DimEl
                     select case(MpiStatus)
                         case (.true.)
@@ -93,7 +93,7 @@ do i=MpiIstart,MpiIend
                     end select
                 endif
                 if(iph > 1) then !b = sum_n |n-1> sqrt(n) <n|
-                    htmp = g_ph(iorb,jorb)*sg1*sg2*sqrt(dble(iph-1))
+                    htmp = conjg(g_ph(iorb,jorb))*sg1*sg2*sqrt(dble(iph-1))
                     j = j_el + (iph-2)*DimEl
                     select case(MpiStatus)
                         case (.true.)
