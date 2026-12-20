@@ -31,7 +31,7 @@
                  call cdg(iorb,k3,k4,sg4) !UP
                  iup=binary_search(Hsector%H(1)%map,k4)
                  htmp = one*Jx_internal(iorb,jorb)*sg1*sg2*sg3*sg4
-                 i = iup + (idw-1)*DimUp + (iph-1)*DimUp*MpiQdw
+                 i = iup + (idw-1)*DimUp + (iph-1)*DimUp*DimDw
                  !
                  Hv(j) = Hv(j) + htmp*vt(i)
                  !

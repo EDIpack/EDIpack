@@ -99,7 +99,7 @@
            
            htmp = one*coulomb_sundry(iline)%U * sg1 * sg2 * sg3 * sg4
            !
-           i = iup + (idw-1)*DimUp + (iph-1)*DimUp*MpiQdw
+           i = iup + (idw-1)*DimUp + (iph-1)*DimUp*DimDw
            !
            Hv(j) = Hv(j) + htmp*vt(i)
           !

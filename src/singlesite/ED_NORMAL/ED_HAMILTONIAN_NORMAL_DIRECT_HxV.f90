@@ -249,6 +249,7 @@ contains
     real(8),dimension(:),allocatable                  :: vt,Hvt
     real(8),dimension(Nspin,Nspin,Norb,Norb,Nbath)    :: Hbath_tmp
 #endif
+    logical                                           :: mixed_ph
     integer                                           :: N
     !
     integer,dimension(2*Ns_Ud)                        :: Indices,Jndices ![2-2*Norb]
@@ -346,12 +347,16 @@ contains
     if(DimPh>1) then
        !PHONON TERMS
        include "direct_mpi/HxV_ph.f90"
-       !ELECTRON-PHONON INTERACTION
-       include "direct_mpi/HxV_eph.f90"
     end if
     !
-    !NON-LOCAL HAMILTONIAN PART: H_non_loc*vin = vout
-    if(either_condition)then
+    ! Orbital mixing can move a down spin to another rank.
+    mixed_ph = .false.
+    if(DimPh>1)then
+       do iorb=2,Norb
+          if(any(g_ph(:iorb-1,iorb)/=zero))mixed_ph = .true.
+       enddo
+    endif
+    if(either_condition.or.mixed_ph)then
        if(MpiFock%parent/=MPI_COMM_NULL)then
           ! Reuse the sector buffer for the nonlocal terms only.
           call collect_fock_MPI(MpiFock,vin)
@@ -375,6 +380,11 @@ contains
          include "direct_mpi/HxV_sundry.f90"
        endif
        !
+    endif
+    if(DimPh>1)then
+       include "direct_mpi/HxV_eph.f90"
+    endif
+    if(either_condition.or.mixed_ph)then
        if(MpiFock%parent/=MPI_COMM_NULL)then
 #ifdef _CMPLX_NORMAL
           call move_alloc(vt,MpiFock%cvec)
