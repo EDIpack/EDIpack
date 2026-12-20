@@ -313,6 +313,7 @@ MODULE ED_INPUT_VARS
   !sectors listed in :f:var:`sectorfile`.
   ! :Default ed_sectors_shift:`1`
   !
+  logical              :: ed_profile=.false. ! Append solver profiles per site.
   integer              :: ed_verbose        !
   !Verbosity level:
   ! * :code:`0` : almost nothing 
@@ -680,6 +681,8 @@ contains
     call parse_input_variable(ed_print_chipair,"ED_PRINT_CHIPAIR",INPUTunit,default=.true.,comment="flag to print impurity pair susceptibility")
     call parse_input_variable(ed_print_chiexct,"ED_PRINT_CHIEXCT",INPUTunit,default=.true.,comment="flag to print impurity exct susceptibility")
     call parse_input_variable(ed_all_G,"ED_ALL_G",INPUTunit,default=.true.,comment="flag to evaluate all the components of the impurity Greens functions irrespective of the symmetries")
+    call parse_input_variable(ed_profile,"ED_PROFILE",INPUTunit,default=.false.,&
+         comment="Append timings and MPI vector traffic to full_profile<suffix>.ed")
     call parse_input_variable(ed_verbose,"ED_VERBOSE",INPUTunit,default=3,comment="Verbosity level: 0=almost nothing --> 5:all. Really: all")
     call parse_input_variable(ed_hw_bath,"ed_hw_bath",INPUTunit,default=2d0,comment="half-bandwidth for the bath initialization: flat in -ed_hw_bath:ed_hw_bath")
     call parse_input_variable(ed_offset_bath,"ed_offset_bath",INPUTunit,default=1d-1,comment="offset for the initialization of diagonal terms in replica/general bath: -offset:offset")

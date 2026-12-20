@@ -13,6 +13,7 @@ MODULE EDIPACK
        ed_read_umatrix    , &
        ed_sparse_H        , &
        ed_use_kanamori    , &
+       ed_profile         , &
        ed_verbose         , &
        eps                , &
        g_ph               , &

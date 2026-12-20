@@ -8,8 +8,12 @@ MODULE ED_HAMILTONIAN_SUPERC
   USE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV
   USE ED_BLOCKS, only: block,build_block_permutation,fock_to_blocks
   USE ED_BLOCKS, only: scatter_fock_MPI
+  USE ED_OPERATORS, only: profile_sector_storage
+  USE ED_FACTORIZED_HxV, only: coupling
+  USE ED_PROFILING
   implicit none
   private
+  procedure(cc_sparse_HxV),pointer :: product_kernel=>null()
 
 
   ! Hmat requests a dense Fock matrix. Otherwise bind the product on
@@ -34,6 +38,7 @@ contains
     integer,optional,intent(out) :: layout(2)
     integer                      :: required,info(2),nleft,nright
     !
+    if(profiling)call profile_start(p_build)
     call build_sector(isector,Hsector)
     Dim = Hsector%Dim
     DimEl = Hsector%DimEl
@@ -47,7 +52,10 @@ contains
     !
     ! Build the Hamiltonian and select the product on active ranks.
     nullify(spHtimesV_cc)
-    if(MpiStatus.and.superc_comm==MPI_COMM_NULL)return
+    if(MpiStatus.and.superc_comm==MPI_COMM_NULL)then
+       if(profiling)call profile_stop(p_build)
+       return
+    endif
     select case(method)
     case(HXV_DENSE)
        call ed_buildh_superc_main(isector,Hmat)
@@ -73,7 +81,25 @@ contains
        error stop "build_Hv_sector_superc: invalid method"
     end select
     !
+    if(profiling)then
+       call profile_stop(p_build)
+       call profile_sector_storage(method,coupling)
+       if(associated(spHtimesV_cc))then
+          product_kernel => spHtimesV_cc
+          spHtimesV_cc => timed_product
+       endif
+    endif
   end subroutine build_Hv_sector_superc
+
+  ! Preserve the solver callback signature and include communication.
+  subroutine timed_product(Nloc,v,Hv)
+    integer    :: Nloc
+    complex(8) :: v(Nloc),Hv(Nloc)
+    !
+    call profile_start(p_hxv)
+    call product_kernel(Nloc,v,Hv)
+    call profile_stop(p_hxv)
+  end subroutine timed_product
 
 
 

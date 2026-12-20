@@ -129,6 +129,7 @@ MODULE ED_SPARSE_MATRIX
 
   !Linked-List Sparse Matrix
   public :: sparse_matrix_csr
+  public :: sparse_row_csr
 
   public :: sp_init_matrix 
   public :: sp_delete_matrix

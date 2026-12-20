@@ -72,6 +72,7 @@ contains
   ! spectrum DOUBLE COMPLEX
   !+------------------------------------------------------------------+
   subroutine ed_diag_c
+    USE ED_PROFILING, only: profile_metric,profiling
     integer                :: nup,ndw,isector,dim,dimel
     integer                :: isect,izero,sz,nt
     integer                :: i,j,iter,unit,vecDim
@@ -155,6 +156,14 @@ contains
           !
           vecDim = vecDim_Hv_sector_superc(isector)
           allocate(eig_basis(vecDim,Neigen))
+          if(profiling)then
+             call profile_metric("vector_bytes",int(Dim,8)*(storage_size(eig_basis)/8))
+             call profile_metric("local_vector_bytes",int(vecDim,8)*(storage_size(eig_basis)/8))
+             if(lanc_method/="lanczos")then
+                call profile_metric("parpack_nblock",int(Nblock,8))
+                call profile_metric("parpack_vectors_bytes",int(vecDim,8)*Nblock*(storage_size(eig_basis)/8))
+             endif
+          endif
           eig_basis=zero
           !
           if(.not.MpiStatus.or.superc_comm/=MPI_COMM_NULL)then

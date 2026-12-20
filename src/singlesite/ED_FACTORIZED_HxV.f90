@@ -73,7 +73,7 @@ MODULE ED_FACTORIZED_HxV
 
 
 
-  type(sparse_matrix_csr),allocatable :: coupling(:)
+  type(sparse_matrix_csr),allocatable,protected,public :: coupling(:)
   integer,allocatable                 :: columns(:)
   ! SUPERC and NONSU2 share the complex left displacement operator.
   ! After electronic setup pass the cut nl and one local right width

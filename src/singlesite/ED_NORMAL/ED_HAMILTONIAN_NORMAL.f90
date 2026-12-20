@@ -10,8 +10,11 @@ MODULE ED_HAMILTONIAN_NORMAL
   USE ED_HAMILTONIAN_NORMAL_FACTORIZED_HxV
   USE ED_BLOCKS, only: block,build_block_permutation,fock_to_blocks
   USE ED_BLOCKS, only: scatter_fock_MPI
+  USE ED_OPERATORS, only: profile_sector_storage
+  USE ED_PROFILING
   implicit none
   private
+  procedure(dd_sparse_HxV),pointer :: product_kernel=>null()
 
 
   ! Collective sector setup. Hmat requests the dense Fock matrix.
@@ -59,6 +62,7 @@ contains
     real(8),dimension(:,:),optional    :: Hmat    !Dense matrix to store the sector Hamiltonian is dim < :f:var:`lanc_dim_threshold`
 #endif
     !
+    if(profiling)call profile_start(p_build)
     call build_sector(isector,Hsector)
     allocate(DimUps(Ns_Ud),DimDws(Ns_Ud))
     Dim    = Hsector%Dim
@@ -77,7 +81,10 @@ contains
     !
     ! Build the Hamiltonian and select the product on active ranks.
     nullify(spHtimesV_p)
-    if(MpiStatus.and.normal_comm==MPI_COMM_NULL)return
+    if(MpiStatus.and.normal_comm==MPI_COMM_NULL)then
+       if(profiling)call profile_stop(p_build)
+       return
+    endif
     select case(method)
     case(HXV_DENSE)
        if(ed_total_ud)then
@@ -120,7 +127,29 @@ contains
        error stop "build_Hv_sector_normal: invalid method"
     end select
     !
+    if(profiling)then
+       call profile_stop(p_build)
+       call profile_sector_storage(method,coupling)
+       if(associated(spHtimesV_p))then
+          product_kernel => spHtimesV_p
+          spHtimesV_p => timed_product
+       endif
+    endif
   end subroutine build_Hv_sector_normal
+
+  ! Preserve the solver callback signature and include communication.
+  subroutine timed_product(Nloc,v,Hv)
+    integer    :: Nloc
+#ifdef _CMPLX_NORMAL
+    complex(8) :: v(Nloc),Hv(Nloc)
+#else
+    real(8)    :: v(Nloc),Hv(Nloc)
+#endif
+    !
+    call profile_start(p_hxv)
+    call product_kernel(Nloc,v,Hv)
+    call profile_stop(p_hxv)
+  end subroutine timed_product
 
 
 

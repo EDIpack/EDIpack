@@ -19,7 +19,7 @@ MODULE ED_HAMILTONIAN_NORMAL_FACTORIZED_HxV
   logical,parameter :: is_complex=.false.
 #endif
   !
-  type(sparse_matrix_csr),allocatable :: coupling(:)
+  type(sparse_matrix_csr),allocatable,protected,public :: coupling(:)
   integer,allocatable                 :: columns(:)
   !
   ! Build operators for an initialized electronic sector. Return the

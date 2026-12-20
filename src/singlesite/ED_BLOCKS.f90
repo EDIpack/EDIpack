@@ -6,6 +6,7 @@ MODULE ED_BLOCKS
   USE ED_AUX_FUNX,    only: binary_search
   USE ED_SECTOR,      only: map_allocate,map_deallocate,get_Nup,get_Ndw
   USE ED_SETUP,       only: binomial => get_normal_sector_dimension
+  USE ED_PROFILING
   USE MPI
   USE ED_MPI, only: local_extent_MPI,delete_transpose_MPI
   USE ED_VARS_GLOBAL, only: parent=>mpiBlockParent,mpiVecDim,mpiDimLeft,mpiDimRight,&

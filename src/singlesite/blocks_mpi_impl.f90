@@ -75,8 +75,10 @@
           call partition(q,counts,displs,iph*nel)
           first = iph*mpiVecDim+mpiOffset(q)+1
           last = iph*mpiVecDim+mpiOffset(q)+mpiDim(q)
+          if(profiling)call profile_start(p_scatter)
           call MPI_Scatterv(global,counts,displs,DATATYPE,local(first:last),&
                mpiDim(q),DATATYPE,0,parent,ierr)
+          if(profiling)call profile_rooted(p_scatter,counts,rank_id,storage_size(local)/8)
           if(ierr/=MPI_SUCCESS)error stop "scatter_blocks_MPI: MPI_Scatterv"
        enddo
     enddo
@@ -95,8 +97,10 @@
           call partition(q,counts,displs,iph*nel)
           first = iph*mpiVecDim+mpiOffset(q)+1
           last = iph*mpiVecDim+mpiOffset(q)+mpiDim(q)
+          if(profiling)call profile_start(p_gather)
           call MPI_Gatherv(local(first:last),mpiDim(q),DATATYPE,global,&
                counts,displs,DATATYPE,0,parent,ierr)
+          if(profiling)call profile_rooted(p_gather,counts,rank_id,storage_size(local)/8)
           if(ierr/=MPI_SUCCESS)error stop "gather_blocks_MPI: MPI_Gatherv"
        enddo
     enddo

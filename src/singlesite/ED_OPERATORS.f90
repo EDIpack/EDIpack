@@ -34,6 +34,9 @@ MODULE ED_OPERATORS
   public :: get_block_parity
   ! Release all owned rows and containers, including partial setups.
   public :: delete_operators
+  ! Sample the local sparse payload once after each active build.
+  ! Coupling holds optional phonon factors and may be unallocated.
+  public :: profile_sector_storage
   !
   ! Accumulate replicated factors in initialized Op(size(MapF),
   ! size(MapI)) for sorted single-map Fock bases, without MPI.
@@ -65,6 +68,74 @@ MODULE ED_OPERATORS
   ! Release each factor with sp_delete_matrix. No MPI calls.
   public :: build_displacement
 contains
+  subroutine profile_sector_storage(method,coupling)
+    USE ED_PROFILING, only: profile_metric
+    USE ED_VARS_GLOBAL, only: HXV_STORED,HXV_FACTORIZED,spH0,spH0d,spH0nd,&
+         spH0ups,spH0dws,spH0_ph,spH0e_eph,spH0ph_eph
+    integer,intent(in)                              :: method
+    type(sparse_matrix_csr),allocatable,intent(in) :: coupling(:)
+    integer(8)                                     :: nnz,bytes
+    integer                                        :: q,j
+    !
+    nnz = 0
+    bytes = 0
+    select case(method)
+    case(HXV_STORED)
+       call count_matrix(spH0)
+       call count_matrix(spH0d)
+       call count_matrix(spH0nd)
+       call count_matrix(spH0_ph)
+       call count_matrix(spH0e_eph)
+       call count_matrix(spH0ph_eph)
+       if(allocated(spH0ups))then
+          do q=1,size(spH0ups)
+             call count_matrix(spH0ups(q))
+             call count_matrix(spH0dws(q))
+          enddo
+       endif
+       call profile_metric("stored_nnz",nnz)
+       call profile_metric("stored_sparse_matrix_bytes",bytes)
+    case(HXV_FACTORIZED)
+       do q=1,size(Hleft)
+          call count_matrix(Hleft(q))
+          call count_matrix(Hright(q))
+          do j=1,size(A,1)
+             call count_matrix(A(j,q))
+             call count_matrix(B(j,q))
+          enddo
+          if(allocated(coupling))call count_matrix(coupling(q))
+       enddo
+       call profile_metric("factorized_nnz",nnz)
+       call profile_metric("factorized_operators_bytes",bytes)
+    end select
+    !
+  contains
+    subroutine count_matrix(mat)
+      type(sparse_matrix_csr),intent(in) :: mat
+      !
+      if(.not.mat%status)return
+      call count_rows(mat%row)
+      if(mat%mpi)call count_rows(mat%loc)
+    end subroutine count_matrix
+
+    subroutine count_rows(rows)
+      USE ED_SPARSE_MATRIX, only: sparse_row_csr
+      type(sparse_row_csr),intent(in) :: rows(:)
+      integer                         :: i
+      !
+      ! Stored entries include explicit zeros. Count both value types
+      ! from their allocated lengths, including real NORMAL factors.
+      do i=1,size(rows)
+         associate(r=>rows(i))
+           nnz = nnz+r%size
+           bytes = bytes+int(r%size,8)*(storage_size(r%cols)/8)
+           if(allocated(r%dvals))bytes = bytes+size(r%dvals,kind=8)*(storage_size(r%dvals)/8)
+           if(allocated(r%cvals))bytes = bytes+size(r%cvals,kind=8)*(storage_size(r%cvals)/8)
+         end associate
+      enddo
+    end subroutine count_rows
+  end subroutine profile_sector_storage
+
   subroutine build_displacement(blocks,Nleft,G)
     USE ED_INPUT_VARS, only: Norb,g_ph
     USE ED_VARS_GLOBAL, only: Ns

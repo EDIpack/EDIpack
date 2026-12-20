@@ -97,8 +97,12 @@
     enddo
     ! A single collective replaces one count exchange and one data exchange
     ! per possible local column in the legacy implementation.
+    if(profiling)call profile_start(p_transpose)
     call MPI_Alltoallv(sendbuf,send_counts,send_offset,DATATYPE,&
          recvbuf,recv_counts,recv_offset,DATATYPE,comm,ierr)
+    if(profiling)call profile_stop(p_transpose,&
+         int(nrow*qcol-send_counts(comm_rank),8)*(storage_size(sendbuf)/8),&
+         int(ncol*qrow-recv_counts(comm_rank),8)*(storage_size(recvbuf)/8))
     if(ierr/=MPI_SUCCESS)error stop "vector_transpose_MPI: MPI_Alltoallv failed"
     ! Each source contributes its contiguous columns, with qrow elements per
     ! column.  Unpack directly into the transposed local output layout.
@@ -135,8 +139,10 @@
     m = size(vloc)/ns
     !
     do i=1,ns
+       if(profiling)call profile_start(p_scatter)
        call MPI_Scatterv(v((i-1)*n+1:i*n),counts,offset,DATATYPE,&
             vloc((i-1)*m+1:i*m),m,DATATYPE,0,comm,ierr)
+       if(profiling)call profile_rooted(p_scatter,counts,get_rank_MPI(comm),storage_size(vloc)/8)
        if(ierr/=MPI_SUCCESS)error stop "scatter_sections_MPI: MPI_Scatterv"
     enddo
   end subroutine SCATTER_VECTOR_PROC
@@ -163,8 +169,10 @@
     !
     do j=1,size(vloc,2)
        do i=1,ns
+          if(profiling)call profile_start(p_scatter)
           call MPI_Scatterv(v((i-1)*n+1:i*n,j),counts,offset,DATATYPE,&
                vloc((i-1)*m+1:i*m,j),m,DATATYPE,0,comm,ierr)
+          if(profiling)call profile_rooted(p_scatter,counts,get_rank_MPI(comm),storage_size(vloc)/8)
           if(ierr/=MPI_SUCCESS)error stop "scatter_basis_sections_MPI: MPI_Scatterv"
        enddo
     enddo
@@ -189,8 +197,10 @@
     m = size(vloc)/ns
     !
     do i=1,ns
+       if(profiling)call profile_start(p_gather)
        call MPI_Gatherv(vloc((i-1)*m+1:i*m),m,DATATYPE,&
             v((i-1)*n+1:i*n),counts,offset,DATATYPE,0,comm,ierr)
+       if(profiling)call profile_rooted(p_gather,counts,get_rank_MPI(comm),storage_size(vloc)/8)
        if(ierr/=MPI_SUCCESS)error stop "gather_sections_MPI: MPI_Gatherv"
     enddo
   end subroutine GATHER_VECTOR_PROC
@@ -213,8 +223,12 @@
     m = size(vloc)/ns
     !
     do i=1,ns
+       if(profiling)call profile_start(p_allgather)
        call MPI_Allgatherv(vloc((i-1)*m+1:i*m),m,DATATYPE,&
             v((i-1)*n+1:i*n),counts,offset,DATATYPE,comm,ierr)
+       if(profiling)call profile_stop(p_allgather,&
+            int(m,8)*(size(counts)-1)*(storage_size(vloc)/8),&
+            int(n-m,8)*(storage_size(vloc)/8))
        if(ierr/=MPI_SUCCESS)error stop "allgather_sections_MPI: MPI_Allgatherv"
     enddo
   end subroutine ALLGATHER_VECTOR_PROC

@@ -4,6 +4,7 @@ module ED_MAIN
   USE SF_IOTOOLS, only: str,reg
   USE SF_TIMER,only: start_timer,stop_timer
   USE SF_MISC,only: assert_shape
+  USE ED_PROFILING
   USE ED_INPUT_VARS
   USE ED_VARS_GLOBAL
   USE ED_PARSE_UMATRIX
@@ -197,6 +198,7 @@ contains
       write(LOGfile,"(A)")"NBATH=0: Solving isolated impurity (no bath)"
     endif
     !  
+    if(ed_profile)call profile_begin()
     if(MpiMaster.and.flag_mpi_)call save_input_file(str(ed_input_file))
     !
     call allocate_dmft_bath()
@@ -207,18 +209,31 @@ contains
     call set_umatrix()
     !
     !SOLVE THE QUANTUM IMPURITY PROBLEM:
+    if(profiling)call profile_start(p_diag)
     call diagonalize_impurity()
+    if(profiling)call profile_stop(p_diag)
     if(flag_gf_)then
+       if(profiling)call profile_start(p_gf)
        call buildgf_impurity()
+       if(profiling)call profile_stop(p_gf)
+       if(profiling)call profile_start(p_chi)
        call buildchi_impurity()
+       if(profiling)call profile_stop(p_chi)
     endif
+    if(profiling)call profile_start(p_obs)
     call observables_impurity()
+    if(profiling)call profile_stop(p_obs)
+    if(profiling)call profile_start(p_energy)
     call local_energy_impurity()
+    if(profiling)call profile_stop(p_energy)
     !
+    if(profiling)call profile_start(p_rdm)
     call rdm_impurity()
+    if(profiling)call profile_stop(p_rdm)
     !
     call deallocate_dmft_bath()
     !
+    if(profiling)call profile_finish(MpiComm_Global,ed_file_suffix,ed_mode)
     !DELETE THE LOCAL MPI COMMUNICATOR:
     if(MpiStatus)call ed_del_MpiComm()
     !

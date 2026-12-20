@@ -1,5 +1,6 @@
 MODULE ED_MPI
   !:synopsis: Distributed transposes and section-wise vector transfers.
+  USE ED_PROFILING
   USE MPI
   USE SF_MPI, only: get_size_MPI,get_rank_MPI
   implicit none
@@ -152,8 +153,12 @@ contains
     integer                               :: ierr
     !
     if(.not.allocated(plan%dvec).or.size(v)/=plan%nlocal)error stop "collect_fock_d: invalid layout"
+    if(profiling)call profile_start(p_fock)
     call MPI_Allgatherv(v,plan%nlocal,MPI_DOUBLE_PRECISION,plan%dvec,&
          plan%counts,plan%displs,MPI_DOUBLE_PRECISION,plan%comm,ierr)
+    if(profiling)call profile_stop(p_fock,&
+         int(plan%nlocal,8)*(size(plan%counts)-1)*(storage_size(v)/8),&
+         int(size(plan%dvec)-plan%nlocal,8)*(storage_size(v)/8))
     if(ierr/=MPI_SUCCESS)error stop "collect_fock_d: MPI_Allgatherv"
   end subroutine collect_fock_d
 
@@ -164,8 +169,12 @@ contains
     integer                               :: ierr
     !
     if(.not.allocated(plan%cvec).or.size(v)/=plan%nlocal)error stop "collect_fock_c: invalid layout"
+    if(profiling)call profile_start(p_fock)
     call MPI_Allgatherv(v,plan%nlocal,MPI_DOUBLE_COMPLEX,plan%cvec,&
          plan%counts,plan%displs,MPI_DOUBLE_COMPLEX,plan%comm,ierr)
+    if(profiling)call profile_stop(p_fock,&
+         int(plan%nlocal,8)*(size(plan%counts)-1)*(storage_size(v)/8),&
+         int(size(plan%cvec)-plan%nlocal,8)*(storage_size(v)/8))
     if(ierr/=MPI_SUCCESS)error stop "collect_fock_c: MPI_Allgatherv"
   end subroutine collect_fock_c
 
