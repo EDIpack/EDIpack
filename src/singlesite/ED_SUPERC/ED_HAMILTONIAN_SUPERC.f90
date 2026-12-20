@@ -61,7 +61,7 @@ contains
        spHtimesV_cc => directMatVec_superc_main
        if(MpiStatus.and..not.phonon_sector)spHtimesV_cc => directMatVec_MPI_superc_main
     case(HXV_FACTORIZED)
-       if(MpiStatus)then
+       if(allocated(blocks))then
           call build_superc_factors_MPI(blocks,nl,nr)
           spHtimesV_cc => factorizedMatVec_MPI_superc_main
        else
@@ -88,11 +88,6 @@ contains
           if(superc_comm/=MPI_COMM_NULL)call sp_delete_matrix(superc_comm,spH0)
        else if(.not.MpiStatus.or.MpiMaster)then
           call sp_delete_matrix(spH0)
-          if(DimPh>1)then
-             call sp_delete_matrix(spH0e_eph)
-             call sp_delete_matrix(spH0_ph)
-             call sp_delete_matrix(spH0ph_eph)
-          endif
        endif
     case(HXV_FACTORIZED)
        if(allocated(serial_blocks))then
@@ -129,10 +124,11 @@ contains
     if(allocated(blocks))then
        if(Hsector%index/=isector)error stop "vecDim_Hv_sector_superc: wrong sector"
        vecDim = 0
-       if(superc_comm/=MPI_COMM_NULL)vecDim = mpiVecDim
+       if(superc_comm/=MPI_COMM_NULL)vecDim = mpiVecDim*DimPh
        return
     endif
-    Dim  = getdim(isector)
+    ! Dense eigenvectors are scattered in DimPh equal sections.
+    Dim  = getdim(isector)/DimPh
     MpiQ = Dim
     MpiR = 0
     !
@@ -142,7 +138,7 @@ contains
        if(MpiRank==(MpiSize-1))MpiR=mod(Dim,MpiSize)
     end if
     !
-    vecDim = MpiQ + MpiR
+    vecDim = (MpiQ + MpiR)*DimPh
     !
   end function vecDim_Hv_sector_superc
 

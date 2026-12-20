@@ -17,6 +17,7 @@
   ! Off-Diagonal terms: Sum_iorb,jorb g_iorb,jorb cdg_iorb*c_jorb*(bdg+b)
   ! UP spin
   ! remark: iorb=jorb can't have simultaneously n=0 and n=1 (Jcondition)
+  ! The hop starts from the output row, so use the adjoint amplitude.
   do iorb=1,Norb
      do jorb=1,Norb
         Jcondition = (g_ph(iorb,jorb)/=zero) .AND. &
@@ -25,7 +26,7 @@
            call c(jorb,m,k1,sg1)
            call cdg(iorb,k1,k2,sg2)
            j_el  = binary_search(Hsector%H(1)%map,k2)
-           htmp  = g_ph(iorb,jorb)*sg1*sg2
+           htmp  = conjg(g_ph(iorb,jorb))*sg1*sg2
            !
            if(iph<DimPh)then !bdg
               j     = j_el + (iph)*DimEl
@@ -49,7 +50,7 @@
            call c(jorb+Ns,m,k1,sg1)
            call cdg(iorb+Ns,k1,k2,sg2)
            j_el  = binary_search(Hsector%H(1)%map,k2)
-           htmp = g_ph(iorb,jorb)*sg1*sg2
+           htmp = conjg(g_ph(iorb,jorb))*sg1*sg2
            !
            if(iph<DimPh)then !bdg
               j     = j_el + (iph)*DimEl

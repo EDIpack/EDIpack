@@ -122,7 +122,7 @@ contains
     integer                                          :: Q
     !
     ! Check the electronic sector and cut before allocating maps.
-    if(Nph/=0.and.ed_mode/="normal")error stop "build_blocks: requires Nph=0"
+    if(Nph/=0.and.ed_mode=="nonsu2")error stop "build_blocks: requires Nph=0"
     if(Nleft<Norb.or.Nleft<1.or.Nleft>Ns)error stop "build_blocks: invalid Nleft"
     if(Nright/=Ns-Nleft)error stop "build_blocks: invalid Nright"
     if(.not.allocated(getDim))error stop "build_blocks: getDim not initialized"
@@ -142,7 +142,7 @@ contains
       !
       Q = getSz(isector)
       if(Q < -Ns.or.Q>Ns)error stop "build_blocks: invalid Sz"
-      call build_blocks_superc(Q,Nleft,Nright,getDim(isector),blocks)
+      call build_blocks_superc(Q,Nleft,Nright,getDim(isector)/(Nph+1),blocks)
       !
 
     case("nonsu2")
@@ -371,11 +371,11 @@ contains
     type(block),intent(in)           :: blocks(:)
     integer,intent(in)               :: nleft,nright
     integer,allocatable,intent(out)  :: perm(:)
-    integer                          :: k,il,ir,l,r,ld,rup,up,dw,i,f
+    integer                          :: k,il,ir,l,r,ld,rup,up,dw,i,f,n,shift
     logical,allocatable              :: seen(:)
     !
     ! Check the sector and the global Fock map.
-    if(Nph/=0.and.ed_mode/="normal")error stop "build_block_permutation: unsupported sector"
+    if(Nph/=0.and.ed_mode=="nonsu2")error stop "build_block_permutation: unsupported sector"
     select case(ed_mode)
     case("normal")
       if(.not.ed_total_ud)error stop "build_block_permutation: normal requires ed_total_ud=T"
@@ -395,7 +395,8 @@ contains
     if(.not.allocated(basis%H(1)%map))error stop "build_block_permutation: missing Fock map"
     if(size(basis%H(1)%map)/=basis%DimEl)error stop "build_block_permutation: sector dimension"
     !
-    allocate(perm(basis%DimEl),seen(basis%DimEl))
+    n = basis%DimEl
+    allocate(perm(n*(Nph+1)),seen(n))
     seen = .false.
     f = 0
     do k=1,size(blocks)
@@ -427,7 +428,11 @@ contains
          enddo
        end associate
     enddo
-    if(f/=size(perm))error stop "build_block_permutation: incomplete sector"
+    if(f/=n)error stop "build_block_permutation: incomplete sector"
+    ! The oscillator commutes with the electronic reordering.
+    do shift=n,n*Nph,n
+       perm(shift+1:shift+n) = perm(:n)+sign(shift,perm(:n))
+    enddo
   end subroutine build_block_permutation
 
 

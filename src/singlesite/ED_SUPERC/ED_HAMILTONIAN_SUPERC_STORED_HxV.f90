@@ -72,13 +72,8 @@ contains
     if(MpiStatus)then
        call sp_set_mpi_matrix(MpiComm,spH0,mpiIstart,mpiIend,mpiIshift)
        call sp_init_matrix(MpiComm,spH0,Dim)
-       ! if(DimPh>1) then
-       !    call sp_set_mpi_matrix(MpiComm,spH0e_eph,mpiIstart,mpiIend,mpiIshift)
-       !    call sp_init_matrix(MpiComm,spH0e_eph,DimEl)
-       ! endif
     else
        call sp_init_matrix(spH0,Dim)
-       !if(DimPh>1) call sp_init_matrix(spH0e_eph,DimEl)
     endif
     !
     !-----------------------------------------------!
@@ -187,55 +182,23 @@ contains
 
 
   subroutine spMatVec_superc_main(Nloc,v,Hv)
+    ! Apply the full serial CSR in Fock order, including all phonons.
+    ! The callback receives the whole sector on a single rank.
+    integer    :: Nloc
+    complex(8) :: v(Nloc),Hv(Nloc)
+    integer    :: i,j
     !
-    ! Serial version of the matrix-vector product :math:`\vec{w}=H\times\vec{v}` used in Arpack/Lanczos algorithm.
-    ! This procedures applies one by one each term of the global Hamiltonian to an input vector using the stored sparse matrices.  
+    if(.not.spH0%status.or.spH0%mpi.or.spH0%Nrow/=Nloc)&
+         error stop "spMatVec_superc_main: invalid serial CSR layout"
     !
-    integer                         :: Nloc !Global dimension of the problem. :code:`size(v)=Nloc=size(Hv)`
-    complex(8),dimension(Nloc)      :: v    !input vector (passed by Arpack/Lanczos) :math:`\vec{v}`
-    complex(8),dimension(Nloc)      :: Hv   !output vector (required by Arpack/Lanczos) :math:`\vec{w}`
-    complex(8)                      :: val
-    integer                         :: i,j,iph,jp, i_el,j_el
-    !
-    Hv=zero
-    ! Electron Part
+    Hv = zero
     do i=1,Nloc
-       iph  = (i-1)/DimEl+1
-       i_el = mod(i-1,DimEl) +1
-       matmul: do j_el=1, spH0%row(i_el)%Size
-          val = spH0%row(i_el)%cvals(j_el)
-          j   = spH0%row(i_el)%cols(j_el) + (iph-1)*DimEl
-          Hv(i) = Hv(i) + val*v(j)
-       end do matmul
-    end do
-    !
-    ! Phononic Part
-    if(DimPh>1)then
-       do iph=1,DimPh
-          do i_el=1,DimEl
-             i =i_el + (iph-1)*DimEl
-             !
-             !PHONON
-             do jp=1,spH0_ph%row(iph)%size
-                val = spH0_ph%row(iph)%cvals(jp)
-                j = i_el + (spH0_ph%row(iph)%cols(jp)-1)*DimEl
-                Hv(i) = Hv(i) +val*v(j)
-             enddo
-             !
-             !ELECTRON-PHONON
-             do j_el =1,spH0e_eph%row(i_el)%size
-                do jp=1,spH0ph_eph%row(iph)%size
-                   val = spH0e_eph%row(i_el)%cvals(j_el)*&
-                        spH0ph_eph%row(iph)%cvals(jp)
-                   j   = spH0e_eph%row(i_el)%cols(j_el)+&
-                        (spH0ph_eph%row(iph)%cols(jp)-1)*DimEl
-                   Hv(i) = Hv(i) + val*v(j)
-                enddo
-             enddo
-          enddo
-       enddo
-    endif
-    !
+       associate(row=>spH0%row(i))
+         do j=1,row%size
+            Hv(i) = Hv(i)+row%cvals(j)*v(row%cols(j))
+         enddo
+       end associate
+    enddo
   end subroutine spMatVec_superc_main
 
 
