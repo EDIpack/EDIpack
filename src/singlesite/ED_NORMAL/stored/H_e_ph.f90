@@ -1,4 +1,5 @@
   !We build the electronic part of the electron-phonon interaction:
+  ! Own the output row i. Reverse the hop to obtain <i|G|j>.
   do i=MpiIstart,MpiIend
      iup = iup_index(i,DimUp)
      idw = idw_index(i,DimUp)
@@ -36,13 +37,13 @@
               jup  = binary_search(Hsector%H(1)%map,k2)
               jdw  = idw
               j    = jup + (jdw-1)*DimUp
-              htmp = g_ph(iorb,jorb)*sg1*sg2
+              htmp = g_ph(jorb,iorb)*sg1*sg2
               !
               select case(MpiStatus)
               case (.true.)
-                 call sp_insert_element(MpiComm,spH0e_eph,htmp,j,i)
+                 call sp_insert_element(MpiComm,spH0e_eph,htmp,i,j)
               case (.false.)
-                 call sp_insert_element(spH0e_eph,htmp,j,i)
+                 call sp_insert_element(spH0e_eph,htmp,i,j)
               end select
            endif
         enddo
@@ -60,13 +61,13 @@
               jup  = iup
               jdw  = binary_search(Hsector%H(2)%map,k2)
               j    = jup + (jdw-1)*DimUp
-              htmp = g_ph(iorb,jorb)*sg1*sg2
+              htmp = g_ph(jorb,iorb)*sg1*sg2
               !
               select case(MpiStatus)
               case (.true.)
-                 call sp_insert_element(MpiComm,spH0e_eph,htmp,j,i)
+                 call sp_insert_element(MpiComm,spH0e_eph,htmp,i,j)
               case (.false.)
-                 call sp_insert_element(spH0e_eph,htmp,j,i)
+                 call sp_insert_element(spH0e_eph,htmp,i,j)
               end select
               !
            endif

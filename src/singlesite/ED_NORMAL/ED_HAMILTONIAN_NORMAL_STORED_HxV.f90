@@ -15,6 +15,9 @@ MODULE ED_HAMILTONIAN_NORMAL_STORED_HxV
   !>Sparse Mat-Vec product using stored sparse matrix
   public  :: spMatVec_normal_main
   public  :: spMatVec_normal_orbs
+  ! Local Up/Dw slices of length Nloc. Orbital mixing can move
+  ! down spins across ranks and shares the nonlocal Fock gather.
+  logical :: mixed_ph=.false.
   public  :: spMatVec_MPI_normal_main
   public  :: spMatVec_MPI_normal_orbs
 
@@ -172,7 +175,12 @@ contains
 #endif
     include "stored/H_dw.f90"
     !
+    mixed_ph = .false.
     if(DimPh>1) then
+       ! The collective decision must agree even on empty rows.
+       do iorb=2,Norb
+          if(any(g_ph(:iorb-1,iorb)/=zero))mixed_ph = .true.
+       enddo
        !PHONON TERMS
 #ifdef _DEBUG
        if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_NORMAL: stored/H_ph"
@@ -829,6 +837,25 @@ contains
        deallocate(vt,Hvt)
     end do
     !
+    !Non-Local:
+    if(either_condition.or.mixed_ph)then
+       if(MpiFock%parent/=MPI_COMM_NULL)then
+          ! Reuse the sector buffer for the nonlocal terms only.
+          call collect_fock_MPI(MpiFock,v)
+#ifdef _CMPLX_NORMAL
+          call move_alloc(MpiFock%cvec,vt)
+#else
+          call move_alloc(MpiFock%dvec,vt)
+#endif
+       else
+          N = Dim
+          !
+          allocate(vt(N)) ; vt = 0d0
+          call allgather_vector_MPI(MpiComm,v,vt)
+       endif
+       !
+    endif
+    !
     if(DimPh>1)then
        do iph=1,DimPh
           do i_el = 1,DimUp*MpiQdw
@@ -855,9 +882,15 @@ contains
                    val = spH0e_eph%row(i_el)%dvals(j_el)*&
                         spH0ph_eph%row(iph)%dvals(jj)
 #endif                                                
-                   !interaction is diag from the electron point of view (coupling to the density)
-                   j = spH0e_eph%row(i_el)%cols(j_el) + (spH0ph_eph%row(iph)%cols(jj)-1)*DimUp*MpiQdw
-                   Hv(i) = Hv(i) + val*v(j)
+                   ! CSR columns are global even for a density coupling.
+                   j = spH0e_eph%row(i_el)%cols(j_el)
+                   if(mixed_ph)then
+                      j = j+(spH0ph_eph%row(iph)%cols(jj)-1)*DimUp*DimDw
+                      Hv(i) = Hv(i)+val*vt(j)
+                   else
+                      j = j-MpiIshift+(spH0ph_eph%row(iph)%cols(jj)-1)*DimUp*MpiQdw
+                      Hv(i) = Hv(i)+val*v(j)
+                   endif
                 enddo
              enddo
              !
@@ -865,24 +898,7 @@ contains
        enddo
     end if
     !
-    !Non-Local:
     if(either_condition)then
-       if(MpiFock%parent/=MPI_COMM_NULL)then
-          ! Reuse the sector buffer for the nonlocal terms only.
-          call collect_fock_MPI(MpiFock,v)
-#ifdef _CMPLX_NORMAL
-          call move_alloc(MpiFock%cvec,vt)
-#else
-          call move_alloc(MpiFock%dvec,vt)
-#endif
-       else
-          N = 0
-          call AllReduce_MPI(MpiComm,Nloc,N)
-          !
-          allocate(vt(N)) ; vt = 0d0
-          call allgather_vector_MPI(MpiComm,v,vt)
-       endif
-       !
        do i=1,Nloc
           iph  = (i-1)/(DimUp*MpiQdw)  + 1
           i_el = mod(i-1,DimUp*MpiQdw) + 1
@@ -896,6 +912,8 @@ contains
              Hv(i) = Hv(i) + val*Vt(j)
           enddo matmul
        enddo
+    endif
+    if(either_condition.or.mixed_ph)then
        if(MpiFock%parent/=MPI_COMM_NULL)then
 #ifdef _CMPLX_NORMAL
           call move_alloc(vt,MpiFock%cvec)
