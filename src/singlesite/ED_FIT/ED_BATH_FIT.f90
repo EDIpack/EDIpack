@@ -17,10 +17,8 @@ MODULE ED_BATH_FIT
   USE ED_FIT_HYBRID
   USE ED_FIT_REPLICA
   USE ED_FIT_GENERAL
-#ifdef _MPI
   USE MPI
   USE SF_MPI
-#endif
 
 
   implicit none
@@ -87,9 +85,7 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     fmpi_=.true.;if(present(fmpi))fmpi_=fmpi
     !
-#ifdef _MPI    
     if(check_MPI().AND.fmpi_)call ed_set_MpiComm()
-#endif
     !
     select case(cg_method)
     case default
@@ -147,20 +143,16 @@ contains
        end select
     endif
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,bath)
        if(.not.MpiMaster)write(LOGfile,"(A)")"Bath received from master node"
     endif
-#endif
     !
     !set trim_state_list to true after the first fit has been done: this 
     !marks the ends of the cycle of the 1st DMFT loop.
     trim_state_list=.true.
     !DELETE THE LOCAL MPI COMMUNICATOR:
-#ifdef _MPI    
     if(check_MPI().AND.fmpi_)call ed_del_MpiComm()
-#endif   
 #ifdef _DEBUG
     write(Logfile,"(A)")""
 #endif
@@ -191,9 +183,7 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     fmpi_=.true.;if(present(fmpi))fmpi_=fmpi
     !
-#ifdef _MPI    
     if(check_MPI().AND.fmpi_)call ed_set_MpiComm()
-#endif
     !
     select case(cg_method)
     case default
@@ -251,20 +241,16 @@ contains
        end select
     endif
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,bath)
        if(.not.MpiMaster)write(LOGfile,"(A)")"Bath received from master node"
     endif
-#endif
     !
     !set trim_state_list to true after the first fit has been done: this 
     !marks the ends of the cycle of the 1st DMFT loop.
     trim_state_list=.true.
     !DELETE THE LOCAL MPI COMMUNICATOR:
-#ifdef _MPI    
     if(check_MPI().AND.fmpi_)call ed_del_MpiComm()
-#endif   
 #ifdef _DEBUG
     write(Logfile,"(A)")""
 #endif
@@ -300,9 +286,7 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     fmpi_=.true.;if(present(fmpi))fmpi_=fmpi
     !
-#ifdef _MPI    
     if(check_MPI().AND.fmpi_)call ed_set_MpiComm()
-#endif
     !
     select case(cg_method)
     case default
@@ -360,19 +344,15 @@ contains
        end select
     endif
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,bath)
        if(.not.MpiMaster)write(LOGfile,"(A)")"Bath received from master node"
     endif
-#endif
     !
     !set trim_state_list to true after the first fit has been done: this 
     !marks the ends of the cycle of the 1st DMFT loop.
     trim_state_list=.true.
-#ifdef _MPI    
     if(check_MPI().AND.fmpi_)call ed_del_MpiComm()
-#endif   
 #ifdef _DEBUG
     write(Logfile,"(A)")""
 #endif
@@ -402,9 +382,7 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     fmpi_=.true.;if(present(fmpi))fmpi_=fmpi
     !
-#ifdef _MPI    
     if(check_MPI().AND.fmpi_)call ed_set_MpiComm()
-#endif
     !
     select case(cg_method)
     case default
@@ -462,19 +440,15 @@ contains
        end select
     endif
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,bath)
        if(.not.MpiMaster)write(LOGfile,"(A)")"Bath received from master node"
     endif
-#endif
     !
     !set trim_state_list to true after the first fit has been done: this 
     !marks the ends of the cycle of the 1st DMFT loop.
     trim_state_list=.true.
-#ifdef _MPI    
     if(check_MPI().AND.fmpi_)call ed_del_MpiComm()
-#endif   
 #ifdef _DEBUG
     write(Logfile,"(A)")""
 #endif

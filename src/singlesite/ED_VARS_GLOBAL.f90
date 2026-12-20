@@ -9,11 +9,9 @@ MODULE ED_VARS_GLOBAL
   USE ED_SPARSE_MAP
   USE ED_GFMATRIX
   USE ED_INPUT_VARS, only:ed_verbose,logfile  
-#ifdef _MPI
   USE MPI
   USE SF_MPI
   USE ED_MPI, only: fock_distribution
-#endif
   implicit none
   !
   ! Internal representations selected once when building a sector.
@@ -300,7 +298,6 @@ MODULE ED_VARS_GLOBAL
 
   !This is the internal Mpi Communicator and variables.
   !=========================================================
-#ifdef _MPI
   type(fock_distribution)                            :: MpiFock
   ! Electronic block layout, set and released by ED_BLOCKS.
   ! mpiBlockParent is borrowed. The active communicators can be
@@ -315,12 +312,6 @@ MODULE ED_VARS_GLOBAL
   integer                                            :: MpiComm=MPI_COMM_NULL
   integer                                            :: MpiGroup_Global=MPI_GROUP_NULL
   integer                                            :: MpiGroup=MPI_GROUP_NULL
-#else
-  integer                                            :: MpiComm_Global=0
-  integer                                            :: MpiComm=0
-  integer                                            :: MpiGroup_Global=0
-  integer                                            :: MpiGroup=0
-#endif
   logical                                            :: MpiStatus=.false.
   logical                                            :: MpiMaster=.true.
   integer                                            :: MpiRank=0
@@ -347,10 +338,8 @@ contains
 
   !=========================================================
   subroutine ed_set_MpiComm()
-#ifdef _MPI
     integer :: ierr
-    ! call MPI_Comm_dup(Comm,MpiComm_Global,ierr)
-    ! call MPI_Comm_dup(Comm,MpiComm,ierr)
+    if(.not.check_MPI())return
     MpiComm_Global = MPI_COMM_WORLD
     MpiComm        = MPI_COMM_WORLD
     call Mpi_Comm_group(MpiComm_Global,MpiGroup_Global,ierr)
@@ -361,13 +350,17 @@ contains
 #ifdef _DEBUG
     write(Logfile,"(A)")"DEBUG ed_set_MpiComm: setting MPI comm"
 #endif
-#endif
   end subroutine ed_set_MpiComm
 
   subroutine ed_del_MpiComm()
-#ifdef _MPI    
-    MpiComm_Global = MPI_UNDEFINED
-    MpiComm        = MPI_UNDEFINED
+    integer :: ierr
+    !
+    if(MpiGroup_Global/=MPI_GROUP_NULL)then
+       call MPI_Group_free(MpiGroup_Global,ierr)
+       if(ierr/=MPI_SUCCESS)error stop "ed_del_MpiComm: MPI_Group_free failed"
+    endif
+    MpiComm_Global = MPI_COMM_NULL
+    MpiComm        = MPI_COMM_NULL
     MpiGroup_Global= MPI_GROUP_NULL
     MpiStatus      = .false.
     MpiSize        = 1
@@ -375,7 +368,6 @@ contains
     MpiMaster      = .true.
 #ifdef _DEBUG
     write(Logfile,"(A)")"DEBUG ed_del_MpiComm: deleting MPI comm"
-#endif
 #endif
   end subroutine ed_del_MpiComm
   !=========================================================

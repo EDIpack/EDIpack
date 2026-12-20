@@ -7,13 +7,12 @@ program impurity_superc
   USE ED_HAMILTONIAN_SUPERC_DIRECT_HxV, only: directMatVec_superc_main
   USE ED_HAMILTONIAN_SUPERC_STORED_HxV, only: ed_buildH_superc_main
   USE ED_AUX_FUNX, only: get_cut
-  USE ED_INPUT_VARS, only: ed_mpi_cut
   USE ED_BLOCKS
   USE ED_OPERATORS
   USE ED_OPERATORS_SUPERC
   implicit none
   character(8),parameter  :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
-  character(8),parameter  :: cuts(*)=[character(8)::"imp_bath","balanced"]
+  character(8),parameter :: cuts(1)=[character(8)::"balanced"]
   real(8),parameter       :: tol=1d-12
   type(block),allocatable :: blocks(:)
   integer                 :: ib,ic,isector,nl,nr,k,fixture,checks
@@ -74,9 +73,7 @@ program impurity_superc
               Ns = Norb+Nbath
            endif
            Nlevels = 2*Ns
-           ed_mpi_cut = cuts(ic)
            call get_cut(nl,nr)
-           if(ic==2.and.nl==Norb)error stop "missing spectator sites"
            call dimensions()
            do isector=1,2*Ns+1
               call build_blocks(isector,nl,nr,blocks)

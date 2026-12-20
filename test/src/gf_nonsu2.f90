@@ -10,7 +10,6 @@ program gf_nonsu2
        lanc_nstates_sector,lanc_nstates_total,lanc_nstates_step,lanc_dim_threshold,finiteT,ed_twin,&
        ed_sectors,print_sector_eigenvalues,beta,cutoff,gs_threshold,ed_sparse_H,SectorFile,logfile,ed_verbose,lanc_ngfiter
 #ifndef REFERENCE
-  USE ED_INPUT_VARS, only: ed_mpi_cut
 #endif
   USE ED_VARS_GLOBAL, only: MpiComm,MpiComm_Global,MpiSize,MpiRank,MpiMaster,Nsectors,&
        twin_mask,sectors_mask,neigen_sector
@@ -33,7 +32,7 @@ program gf_nonsu2
 #endif
   implicit none
   character(8),parameter :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
-  character(8),parameter :: cuts(*)=[character(8)::"imp_bath","balanced"]
+  character(8),parameter :: cuts(1)=[character(8)::"balanced"]
   complex(8),parameter   :: gap=(-0.2d0,0.17d0)
   integer                :: ierr,ib,ic,p,a,j
   complex(8),parameter   :: z(*)=[(0d0,1d0),(0d0,2d0),(-0.7d0,1.1d0),(1.3d0,1.2d0)]
@@ -139,7 +138,6 @@ program gf_nonsu2
      neigen_sector = 1
      do ic=1,2
 #ifndef REFERENCE
-        ed_mpi_cut = cuts(ic)
 #endif
         MpiStatus = .true.
         call diagonalize_impurity_nonsu2()

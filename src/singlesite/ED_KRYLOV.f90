@@ -7,9 +7,7 @@ MODULE ED_KRYLOV
   !
   USE SF_CONSTANTS, only: xi
   USE SF_IOTOOLS,  only: str,reg,to_lower,free_unit
-#ifdef _MPI
   USE SF_MPI
-#endif
   USE ED_INPUT_VARS
   USE ED_VARS_GLOBAL
   USE ED_EIGENSPACE
@@ -497,9 +495,7 @@ contains
     !
     norm2 = 0d0
     if(MpiMaster)norm2 = dot_product(vvinit,vvinit)
-#ifdef _MPI
     if(MpiStatus)call Bcast_MPI(MpiComm_Global,norm2)
-#endif
     if(norm2 <= 0d0)return
     !
     call KSC_Krylov_Basis(jsector,vvinit,alanc,blanc,norm2)
@@ -537,9 +533,7 @@ contains
     !
     norm2 = 0d0
     if(MpiMaster)norm2 = dot_product(vvinit,vvinit)
-#ifdef _MPI
     if(MpiStatus)call Bcast_MPI(MpiComm_Global,norm2)
-#endif
     if(norm2 <= 0d0)return
     !
     !Get the Krylov basis of alancs/blancs: tridiag H(jsector)

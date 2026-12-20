@@ -338,13 +338,11 @@ contains
        pesoBZ = 0d0
     endif
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,alanc)
        call Bcast_MPI(MpiComm,blanc)
 
     endif
-#endif
     diag(1:Nlanc)    = alanc(1:Nlanc)
     subdiag(2:Nlanc) = blanc(2:Nlanc)
 #ifdef _DEBUG

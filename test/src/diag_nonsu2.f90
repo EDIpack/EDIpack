@@ -11,7 +11,6 @@ program diag_nonsu2
        lanc_nstates_sector,lanc_nstates_total,lanc_nstates_step,lanc_dim_threshold,finiteT,ed_twin,&
        ed_sectors,print_sector_eigenvalues,beta,cutoff,gs_threshold,ed_sparse_H,SectorFile,logfile,ed_verbose,lanc_ngfiter
 #ifndef REFERENCE
-  USE ED_INPUT_VARS, only: ed_mpi_cut
 #endif
   USE ED_VARS_GLOBAL, only: MpiComm,MpiComm_Global,MpiSize,MpiRank,MpiMaster,Nsectors,&
        twin_mask,sectors_mask,neigen_sector
@@ -25,7 +24,7 @@ program diag_nonsu2
   USE ED_VARS_GLOBAL, only: getBathStride
   implicit none
   character(8),parameter :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
-  character(8),parameter :: cuts(*)=[character(8)::"imp_bath","balanced"]
+  character(8),parameter :: cuts(1)=[character(8)::"balanced"]
   complex(8),parameter   :: gap=(-0.2d0,0.17d0)
   integer                :: ierr,ib,ic,p,a,j,k,method,checks
   real(8)                :: errors(4),ref_errors(3,2)
@@ -123,12 +122,10 @@ program diag_nonsu2
            twin_mask(3) = .true.
            if(finiteT)twin_mask(:2) = .true.
 #ifndef REFERENCE
-           ed_mpi_cut = cuts(ic)
 #endif
            MpiStatus = .true.
            call diagonalize_impurity_nonsu2()
 #ifndef REFERENCE
-           ed_mpi_cut = cuts(3-ic)
 #endif
            if(state_list%size/=merge(5,1,finiteT))error stop "state count"
            do k=1,state_list%size

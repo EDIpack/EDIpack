@@ -37,6 +37,11 @@ module ED_MAIN
 
   !> ED SOLVER
   interface ed_solve
+     ! Without MPI_Init the driver runs serially. After MPI_Init
+     ! all ranks participate, even for a single-rank communicator.
+     ! The legacy flag_mpi defaults to true. False forces a serial
+     ! impurity solve even after MPI_Init. INEQ distributes independent
+     ! sites internally.
      !
      !Launch the Exact Diagonalizaton solver for the single-site and multiple-site (R-DMFT) quantum impurity problem.
      !It requires as an input a double precision array of rank-1 [ :f:var:`nb` ]. 
@@ -73,6 +78,9 @@ module ED_MAIN
 
   public :: ed_init_solver
   public :: ed_solve
+  ! Internal INEQ entry. Each rank solves its own bath(:) when
+  ! flag_mpi_ is false. Only the lattice driver gathers results.
+  public :: solve_site
   public :: ed_finalize_solver
 
 
@@ -93,9 +101,7 @@ contains
     integer                                   :: i
     !
     !SET THE MPI FRAMEWORK:
-#ifdef _MPI
     if(check_MPI())call ed_set_MpiComm()
-#endif
     !
     if (ed_file_suffix == "") then
       write(LOGfile,"(A)")"INIT SOLVER"
@@ -125,9 +131,7 @@ contains
     isetup=.false.
     !
     !DELETE THE MPI FRAMEWORK:
-#ifdef _MPI
     if(check_MPI())call ed_del_MpiComm()
-#endif
     !
   end subroutine ed_init_solver_single
   
@@ -164,16 +168,25 @@ contains
   subroutine ed_solve_single(bath,flag_gf,flag_mpi)
     real(8),dimension(:),intent(in)              :: bath  !user bath input array
     logical,optional                             :: flag_gf !flag to calculate ( :code:`.true.` ) or not ( :code:`.false.` ) Green's functions and susceptibilities. Default :code:`.true.` . 
-    logical,optional                             :: flag_mpi  !flag to solve the impurity problem parallely ( :code:`.true.` ) or not ( :code:`.false.` ). Default :code:`.true.` . 
+    logical,optional,intent(in)                  :: flag_mpi
     logical                                      :: flag_mpi_, flag_gf_
-    logical                                      :: check,iflag
     !
     flag_mpi_=.true.;if(present(flag_mpi))flag_mpi_=flag_mpi
     flag_gf_=.true.;if(present(flag_gf))flag_gf_=flag_gf
     !
-#ifdef _MPI    
-    if(check_MPI().AND.flag_mpi_)call ed_set_MpiComm()
-#endif
+    call solve_site(bath,flag_gf_,flag_mpi_)
+  end subroutine ed_solve_single
+
+  subroutine solve_site(bath,flag_gf_,flag_mpi_)
+    real(8),intent(in) :: bath(:)
+    logical,intent(in) :: flag_gf_,flag_mpi_
+    logical            :: check
+    !
+    if(flag_mpi_)then
+       call ed_set_MpiComm()
+    elseif(MpiStatus)then
+       call ed_del_MpiComm()
+    endif
     !
     if(.not.allocated(impHloc))stop "ED_SOLVE ERROR: impHloc not allocated. Please call ed_set_Hloc first."
     !
@@ -207,19 +220,17 @@ contains
     call deallocate_dmft_bath()
     !
     !DELETE THE LOCAL MPI COMMUNICATOR:
-#ifdef _MPI    
-    if(check_MPI().AND.flag_mpi_)call ed_del_MpiComm()
-#endif    
+    if(MpiStatus)call ed_del_MpiComm()
     !
     nullify(spHtimesV_cc)
     nullify(spHtimesV_p)
     write(Logfile,"(A)")""
-  end subroutine ed_solve_single
+  end subroutine solve_site
 
   subroutine ed_solve_single_nobath(flag_gf,flag_mpi)
     real(8),dimension(1) :: bath_dummy  !user bath input array
     logical,optional     :: flag_gf     !flag to calculate ( :code:`.true.` ) or not ( :code:`.false.` ) Green's functions and susceptibilities. Default :code:`.true.` . 
-    logical,optional     :: flag_mpi    !flag to solve the impurity problem parallely ( :code:`.true.` ) or not ( :code:`.false.` ). 
+    logical,optional,intent(in) :: flag_mpi
     logical              :: flag_gf_,flag_mpi_
     flag_mpi_=.true.;if(present(flag_mpi))flag_mpi_=flag_mpi
     flag_gf_ =.true.;if(present(flag_gf))flag_gf_=flag_gf
@@ -238,9 +249,7 @@ contains
     integer                            :: i
     !
     !SET THE MPI FRAMEWORK:
-#ifdef _MPI
     if(check_MPI())call ed_set_MpiComm()
-#endif
     !
     write(LOGfile,"(A)")"FINALIZE SOLVER "
     !
@@ -259,9 +268,7 @@ contains
     isetup=.true.
     !
     !DELETE THE MPI FRAMEWORK:
-#ifdef _MPI
     if(check_MPI())call ed_del_MpiComm()
-#endif
     !
   end subroutine ed_finalize_solver_single
 

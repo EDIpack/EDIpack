@@ -12,10 +12,8 @@ MODULE ED_SETUP
   USE SF_IOTOOLS, only:free_unit,reg,file_length,txtfy
   USE SF_MISC, only: assert_shape
   USE SF_LINALG, only: eye
-#ifdef _MPI
   USE MPI
   USE SF_MPI
-#endif
   implicit none
   private
 

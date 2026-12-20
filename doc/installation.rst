@@ -75,6 +75,12 @@ and working.
        cmake -GNinja ..  
        ninja
 
+MPI and an MPI-enabled SciFortran_ build are required. For a serial
+run, omit ``MPI_Init`` in the driver. Once MPI is initialized, all
+ranks must enter ``ed_solve``, even on one rank. Passing
+``flag_mpi=.false.`` then raises an error. INEQ can distribute sites
+across ranks and solve each assigned impurity locally.
+
 The `CMake` compilation can be customized using the following
 additional variables:   
 
@@ -91,12 +97,6 @@ additional variables:
   * **Scope:** Specify a custom installation path. Overrides
     ``-DLONG_PREFIX``. No default subdirectories are added.
   * **Value:** User-defined path.
-
-* ``-DUSE_MPI``
-
-  * **Scope:** Enable MPI support at compile time.
-  * **Value:** ``yes``/``True`` or ``no``/``False``
-    (default: ``True``).
 
 * ``-DWITH_INEQ``
 

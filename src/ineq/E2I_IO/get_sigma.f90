@@ -15,12 +15,10 @@ subroutine ed_get_sigma_lattice_n3(self,nlat,axis,type,z)
   integer                                       :: MPI_ID=0
   integer                                       :: MPI_SIZE=1
   integer                                       :: mpi_err 
-#ifdef _MPI    
   if(check_MPI())then
      MPI_ID     = get_Rank_MPI()
      MPI_SIZE   = get_Size_MPI()
   endif
-#endif
   !
   axis_='m';if(present(axis))axis_=trim(axis)
   type_='n';if(present(type))type_=trim(type)
@@ -63,9 +61,7 @@ subroutine ed_get_sigma_lattice_n3(self,nlat,axis,type,z)
      end select
   enddo
   !
-#ifdef _MPI
   if(check_MPI())call MPI_AllReduce(MPI_IN_PLACE, gf, size(gf), MPI_Double_Complex, MPI_Sum, MPI_COMM_WORLD, MPI_ERR)
-#endif
   !
   self = nnn2lso_reshape(gf,Nlat,Nspin,Norb,L)
   !
@@ -95,12 +91,10 @@ subroutine ed_get_sigma_lattice_n4(self,nlat,axis,type,z)
   integer                                     :: MPI_ID=0
   integer                                     :: MPI_SIZE=1
   integer                                     :: mpi_err 
-#ifdef _MPI    
   if(check_MPI())then
      MPI_ID     = get_Rank_MPI()
      MPI_SIZE   = get_Size_MPI()
   endif
-#endif
   !
   axis_='m';if(present(axis))axis_=trim(axis)
   type_='n';if(present(type))type_=trim(type)
@@ -144,9 +138,7 @@ subroutine ed_get_sigma_lattice_n4(self,nlat,axis,type,z)
      !
   enddo
   !
-#ifdef _MPI
   if(check_MPI())call MPI_AllReduce(MPI_IN_PLACE, self, size(self), MPI_Double_Complex, MPI_Sum, MPI_COMM_WORLD, MPI_ERR)
-#endif
   !
   call ed_reset_suffix()
   call deallocate_grids()
@@ -173,12 +165,10 @@ subroutine ed_get_sigma_lattice_n6(self,nlat,axis,type,z)
   integer                                         :: MPI_ID=0
   integer                                         :: MPI_SIZE=1
   integer                                         :: mpi_err 
-#ifdef _MPI    
   if(check_MPI())then
      MPI_ID     = get_Rank_MPI()
      MPI_SIZE   = get_Size_MPI()
   endif
-#endif
   axis_='m';if(present(axis))axis_=trim(axis)
   type_='n';if(present(type))type_=trim(type)
   call allocate_grids
@@ -217,9 +207,7 @@ subroutine ed_get_sigma_lattice_n6(self,nlat,axis,type,z)
      end select
   enddo
   !
-#ifdef _MPI
   if(check_MPI())call MPI_AllReduce(MPI_IN_PLACE, self, size(self), MPI_Double_Complex, MPI_Sum, MPI_COMM_WORLD, MPI_ERR)
-#endif
   !
   call ed_reset_suffix()
   call deallocate_grids()

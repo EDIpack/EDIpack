@@ -9,20 +9,17 @@ program factorized_nonsu2
   USE ED_VARS_GLOBAL, only: getBathStride
   USE ED_FACTORIZED_HxV
   USE ED_AUX_FUNX, only: get_cut
-  USE ED_INPUT_VARS, only: ed_mpi_cut
   USE ED_BLOCKS
   USE ED_OPERATORS, only: init_operators,delete_operators
   USE ED_OPERATORS_NONSU2
-#ifdef _MPI
   USE MPI
   USE ED_VARS_GLOBAL, only: MpiComm,MpiComm_Global,MpiSize,MpiRank,MpiMaster,spHtimesV_cc
   USE ED_INPUT_VARS, only: lanc_ngfiter,ed_verbose
   USE ED_HAMILTONIAN_NONSU2, only: build_Hv_sector_nonsu2,delete_Hv_sector_nonsu2,&
        vecDim_Hv_sector_nonsu2,nonsu2_comm,tridiag_Hv_sector_nonsu2
-#endif
   implicit none
   character(8),parameter  :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
-  character(8),parameter  :: cuts(*)=[character(8)::"imp_bath","balanced"]
+  character(8),parameter :: cuts(1)=[character(8)::"balanced"]
   real(8),parameter       :: tol=1d-12
   type(block),allocatable :: blocks(:)
   integer                 :: ib,ic,isector,nl,nr,checks,p,a,n
@@ -30,7 +27,6 @@ program factorized_nonsu2
   complex(8),parameter    :: gap=(-0.2d0,0.17d0)
   logical                 :: replicated
   !
-#ifdef _MPI
   integer :: ierr
   real(8) :: mpi_err(2),callback_err(2),moment_err
   call MPI_Init(ierr)
@@ -44,7 +40,6 @@ program factorized_nonsu2
   moment_err = 0d0
   lanc_ngfiter = 4
   ed_verbose = 0
-#endif
   ed_mode = "nonsu2"
   Nph = 0
   DimPh = 1
@@ -93,7 +88,6 @@ program factorized_nonsu2
         a = isector
         call ed_buildH_nonsu2_main(a)
         do ic=1,size(cuts)
-           ed_mpi_cut = cuts(ic)
            call get_cut(nl,nr)
            call check_product()
            checks = checks+1
@@ -101,9 +95,7 @@ program factorized_nonsu2
         call sp_delete_matrix(spH0)
         call delete_sector(Hsector)
      enddo
-#ifndef _MPI
      print *,bath_type,err
-#endif
      if(.not.all(err<=tol))error stop "factorization"
      deallocate(getN,getDim,getBathStride)
      if(replicated)then
@@ -113,38 +105,29 @@ program factorized_nonsu2
         deallocate(dmft_bath%e,dmft_bath%u,dmft_bath%v)
      endif
   enddo
-#ifdef _MPI
   if(MpiMaster)print *,MpiSize,checks,mpi_err,callback_err,moment_err
   call MPI_Finalize(ierr)
-#else
-  print *, "sector/cut checks",checks
-#endif
 contains
   subroutine check_product()
     complex(8)          :: v(n),w(n),x(n),y(n)
     integer,allocatable :: perm(:)
     integer             :: i,j
     !
-#ifdef _MPI
     complex(8),allocatable :: local(:),result(:),global(:)
-#endif
     call build_blocks(isector,nl,nr,blocks)
     call build_block_permutation(Hsector,blocks,nl,nr,perm)
     call init_operators(blocks,Norb,ed_mode)
     call build_local_operators_nonsu2(blocks,nl,nr)
     call build_hybridization_operators_nonsu2(blocks,nl,nr)
     call init_factorized_HxV(blocks,is_complex=.true.)
-#ifdef _MPI
     call init_blocks_MPI(blocks,MpiComm)
     call init_factorized_HxV_MPI(blocks,is_complex=.true.)
     allocate(local(mpiVecDim),result(mpiVecDim),global(merge(n,0,MpiMaster)))
-#endif
     do j=1,2
        v = [(cmplx(sin(dble(i*j)),cos(dble(i+3*j)),8),i=1,n)]
        call spMatVec_nonsu2_main(n,v,w)
        call fock_to_blocks(perm,v,x)
        call apply_factorized_HxV(x,y)
-#ifdef _MPI
        if(MpiMaster)global = x
        call scatter_blocks_MPI(global,local)
        call apply_factorized_HxV_MPI(local,result)
@@ -155,7 +138,6 @@ contains
           if(.not.all(abs(x-w)<=tol))error stop "MPI versus stored"
           mpi_err(ic) = max(mpi_err(ic),maxval(abs(x-w)))
        endif
-#endif
        call blocks_to_fock(perm,y,x)
        ! A stale hopping in the longitudinal field can give a
        ! complex diagonal even if both builders share the same bug.
@@ -164,19 +146,14 @@ contains
        if(.not.all(abs(x-w)<=tol))error stop "stored product"
        err(ic) = max(err(ic),maxval(abs(x-w)))
     enddo
-#ifdef _MPI
     call delete_factorized_HxV_MPI()
     call delete_blocks_MPI()
-#endif
     call delete_factorized_HxV()
     call delete_operators()
     call delete_blocks(blocks)
-#ifdef _MPI
     call check_sector(perm,v,w)
-#endif
   end subroutine check_product
 
-#ifdef _MPI
   subroutine check_sector(perm,v,w)
     integer,intent(in)     :: perm(:)
     complex(8),intent(in)  :: v(:),w(:)
@@ -187,7 +164,6 @@ contains
     !
     ! Keep the serial stored matrix for the next cut.
     MpiStatus = .true.
-    ed_mpi_cut = cuts(ic)
     ng = merge(n,0,MpiMaster)
     call build_Hv_sector_nonsu2(isector,min_local=min(n,4),layout=layout)
     nloc = vecDim_Hv_sector_nonsu2(isector)
@@ -217,7 +193,6 @@ contains
     MpiStatus = .false.
     call build_sector(isector,Hsector)
   end subroutine check_sector
-#endif
 
   subroutine set_links(last)
     integer,intent(in) :: last

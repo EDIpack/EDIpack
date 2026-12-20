@@ -6,12 +6,10 @@ MODULE ED_BLOCKS
   USE ED_AUX_FUNX,    only: binary_search
   USE ED_SECTOR,      only: map_allocate,map_deallocate,get_Nup,get_Ndw
   USE ED_SETUP,       only: binomial => get_normal_sector_dimension
-#ifdef _MPI
   USE MPI
   USE ED_MPI, only: local_extent_MPI,delete_transpose_MPI
   USE ED_VARS_GLOBAL, only: parent=>mpiBlockParent,mpiVecDim,mpiDimLeft,mpiDimRight,&
        mpiDim,mpiDimT,mpiOffset,mpiNactive,mpiBlockComm
-#endif
   implicit none
   private
   !
@@ -36,7 +34,6 @@ MODULE ED_BLOCKS
     module procedure unpack_d,unpack_c
   end interface
   !
-#ifdef _MPI
   ! Distribution and communication of electronic blocks.
   !
   integer             :: nproc=0
@@ -60,7 +57,6 @@ MODULE ED_BLOCKS
   interface gather_fock_MPI
      module procedure gather_fock_d,gather_fock_c
   end interface
-#endif
 
 
 
@@ -77,7 +73,6 @@ MODULE ED_BLOCKS
   public :: blocks_to_fock
   !
   ! Specific MPI procedures:
-#ifdef _MPI
   ! Collective signed conversions on the active sector communicator.
   public :: scatter_fock_MPI
   public :: gather_fock_MPI
@@ -113,7 +108,6 @@ MODULE ED_BLOCKS
   public :: mpiDimT
   public :: mpiOffset
   public :: mpiNactive,mpiBlockComm
-#endif
 
 
 
@@ -565,7 +559,6 @@ contains
   end subroutine unpack_c
 
 
-#ifdef _MPI
   subroutine plan_blocks_MPI(blocks,np,required,active,dmin,dmax)
     type(block),intent(in) :: blocks(:)
     integer,intent(in)     :: np,required
@@ -599,7 +592,7 @@ contains
 
   subroutine open_blocks_MPI(blocks,nl,required,comm,layout)
     USE ED_VARS_GLOBAL, only: MpiComm,MpiSize,MpiRank,MpiMaster,mpiAllThreads
-    USE ED_INPUT_VARS, only: ed_mpi_cut,ed_verbose,LOGfile
+    USE ED_INPUT_VARS, only: ed_verbose,LOGfile
     type(block),intent(in) :: blocks(:)
     integer,intent(in)     :: nl,required
     integer,intent(out)    :: comm,layout(2)
@@ -610,7 +603,7 @@ contains
     layout = [nl,active]
     mpiAllThreads = active==MpiSize
     if(MpiMaster.and.ed_verbose>3)write(LOGfile,*) &
-         trim(ed_mode)," cut, active ranks, min/max local size ",ed_mpi_cut,active,dmin,dmax
+         trim(ed_mode)," balanced cut, active ranks, min/max local size ",active,dmin,dmax
     !
     ! Borrow the solver communicator when all ranks participate.
     comm = MpiComm
@@ -752,6 +745,5 @@ contains
 #define SCATTER_PROC scatter_c
 #define GATHER_PROC gather_c
 #include "blocks_mpi_impl.f90"
-#endif
 
 END MODULE ED_BLOCKS

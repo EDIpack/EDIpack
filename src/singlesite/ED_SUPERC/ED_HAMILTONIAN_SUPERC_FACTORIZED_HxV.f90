@@ -6,11 +6,9 @@ MODULE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV
   USE ED_OPERATORS, only: init_operators,delete_operators
   USE ED_OPERATORS_SUPERC, only: build_local_operators_superc,build_hybridization_operators_superc
   USE ED_FACTORIZED_HxV, only: init_factorized_HxV,delete_factorized_HxV,apply_factorized_HxV
-#ifdef _MPI
   USE MPI, only: MPI_COMM_NULL
   USE ED_BLOCKS, only: open_blocks_MPI,close_blocks_MPI
   USE ED_FACTORIZED_HxV, only: init_factorized_HxV_MPI,delete_factorized_HxV_MPI,apply_factorized_HxV_MPI
-#endif
   implicit none
   private
   logical,parameter :: is_complex=.true.
@@ -21,19 +19,15 @@ MODULE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV
   ! on every rank. Delete with the same blocks and optional comm.
   public :: ed_buildH_factorized_superc
   public :: ed_deleteH_factorized_superc
-#ifdef _MPI
   ! On active ranks build and release only the numerical factors.
   ! The caller owns the initialized block layout and communicator.
   public :: build_superc_factors_MPI,delete_superc_factors_MPI
-#endif
   !
   ! Compute Hv from v in block order, left index fastest. Nloc is
   ! the full serial size or the local size on active MPI ranks.
   ! The shared kernels check the initialized layout and vector size.
   public :: factorizedMatVec_superc_main
-#ifdef _MPI
   public :: factorizedMatVec_MPI_superc_main
-#endif
 
 contains
 
@@ -50,13 +44,9 @@ contains
     call build_blocks(isector,nl,nr,blocks)
     !
     if(present(comm))then
-#ifdef _MPI
        call open_blocks_MPI(blocks,nl,required,comm,layout)
        if(comm/=MPI_COMM_NULL)call build_superc_factors_MPI(blocks,nl,nr)
        return
-#else
-       error stop "ed_buildH_factorized_superc: MPI disabled"
-#endif
     endif
     !
     call build_superc_operators(blocks,nl,nr)
@@ -74,7 +64,6 @@ contains
     !
   end subroutine build_superc_operators
 
-#ifdef _MPI
   subroutine build_superc_factors_MPI(blocks,nl,nr)
     type(block),intent(in) :: blocks(:)
     integer,intent(in)     :: nl,nr
@@ -87,21 +76,16 @@ contains
     call delete_factorized_HxV_MPI()
     call delete_operators()
   end subroutine delete_superc_factors_MPI
-#endif
 
   subroutine ed_deleteH_factorized_superc(blocks,comm)
     type(block),allocatable,intent(inout) :: blocks(:)
     integer,optional,intent(inout)        :: comm
     !
     if(present(comm))then
-#ifdef _MPI
        if(comm/=MPI_COMM_NULL)then
           call delete_superc_factors_MPI()
           call close_blocks_MPI(comm)
        endif
-#else
-       error stop "ed_deleteH_factorized_superc: MPI disabled"
-#endif
     else
        call delete_factorized_HxV()
        call delete_operators()
@@ -117,13 +101,11 @@ contains
     call apply_factorized_HxV(v,Hv)
   end subroutine factorizedMatVec_superc_main
 
-#ifdef _MPI
   subroutine factorizedMatVec_MPI_superc_main(Nloc,v,Hv)
     integer    :: Nloc
     complex(8) :: v(Nloc),Hv(Nloc)
     !
     call apply_factorized_HxV_MPI(v,Hv)
   end subroutine factorizedMatVec_MPI_superc_main
-#endif
 
 END MODULE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV

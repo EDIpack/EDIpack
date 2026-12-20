@@ -3,7 +3,7 @@ FC=mpif90
 INC=$(shell pkg-config --cflags edipack scifor)
 LIB=$(shell pkg-config --libs   edipack scifor)
 
-FFLAG = -O2 -ffree-line-length-none -cpp -D_MPI
+FFLAG = -O2 -ffree-line-length-none -cpp
 
 # Extends the implicit support of the Makefile to .f90 files
 .SUFFIXES: .f90

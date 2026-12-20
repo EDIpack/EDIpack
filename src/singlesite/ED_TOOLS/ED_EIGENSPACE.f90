@@ -5,9 +5,7 @@ module ED_EIGENSPACE
   USE ED_VARS_GLOBAL
   USE ED_AUX_FUNX
   USE ED_SECTOR
-#ifdef _MPI
   USE ED_BLOCKS, only: restore_block_state
-#endif
   implicit none
   private
 
@@ -69,9 +67,7 @@ module ED_EIGENSPACE
      !Returns the double precision vector of a given :f:var:`sparse_estate` indicated by the position :f:var:`n` in the list. If MPI execution is active the vector is returned already split in chunks assigned to each thread according to the current parallel algorithm. Should the :f:var:`sparse_estate` correspond to a twin state, the vector is reconstructed on the fly using :f:var:`twin` pointer and suitable reordering (as the basis of the two symmetry sector with opposite quantum numbers do have different ordering in general).     
      !
      module procedure :: es_return_dvector_default
-#ifdef _MPI
      module procedure :: es_return_dvector_mpi
-#endif
   end interface es_return_dvector
 
 
@@ -81,9 +77,7 @@ module ED_EIGENSPACE
      !Returns the double complex vector of a given :f:var:`sparse_estate` indicated by the position :f:var:`n` in the list. If MPI execution is active the vector is returned already split in chunks assigned to each thread according to the current parallel algorithm. Should the :f:var:`sparse_estate` correspond to a twin state, the vector is reconstructed on the fly using :f:var:`twin` pointer and suitable reordering (as the basis of the two symmetry sector with opposite quantum numbers do have different ordering in general).     
      !
      module procedure :: es_return_cvector_default
-#ifdef _MPI
      module procedure :: es_return_cvector_mpi
-#endif
   end interface es_return_cvector
 
 
@@ -733,7 +727,6 @@ contains        !some routine to perform simple operation on the lists
     if(associated(c))nullify(c)
   end subroutine  es_return_cvector_default
 
-#ifdef _MPI
   subroutine es_return_dvector_mpi(MpiComm,space,n,vector)
     integer                          :: MpiComm
     type(sparse_espace),intent(in)   :: space
@@ -880,7 +873,6 @@ contains        !some routine to perform simple operation on the lists
     endif
     if(associated(c))nullify(c)
   end subroutine   es_return_cvector_mpi
-#endif
 
 
 
@@ -890,15 +882,11 @@ contains        !some routine to perform simple operation on the lists
     integer,optional,intent(in)      :: n
     real(8),dimension(:),allocatable :: vector
     if(allocated(vector))deallocate(vector)
-#ifdef _MPI    
     if(MpiStatus)then
        call es_return_dvector_mpi(MpiComm,space,n,vector)
     else
        call es_return_dvector_default(space,n,vector)
     endif
-#else
-    call es_return_dvector_default(space,n,vector)
-#endif
   end function es_return_dvec
 
 
@@ -907,15 +895,11 @@ contains        !some routine to perform simple operation on the lists
     integer,optional,intent(in)         :: n
     complex(8),dimension(:),allocatable :: vector
     if(allocated(vector))deallocate(vector)
-#ifdef _MPI    
     if(MpiStatus)then
        call es_return_cvector_mpi(MpiComm,space,n,vector)
     else
        call es_return_cvector_default(space,n,vector)
     endif
-#else
-    call es_return_cvector_default(space,n,vector)
-#endif
   end function es_return_cvec
 
 

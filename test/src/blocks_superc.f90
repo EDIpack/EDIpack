@@ -5,11 +5,11 @@ program blocks_superc
   USE ED_SECTOR,      only: build_sector,delete_sector
   USE ED_AUX_FUNX,    only: binary_search
   USE ED_AUX_FUNX, only: get_cut
-  USE ED_INPUT_VARS, only: bath_type,ed_mpi_cut
+  USE ED_INPUT_VARS, only: bath_type
   USE ED_BLOCKS
   implicit none
   character(len=8),parameter :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
-  character(len=8),parameter :: cuts(*)=[character(8)::"imp_bath","balanced"]
+  character(len=8),parameter :: cuts(1)=[character(8)::"balanced"]
   type(block),allocatable    :: blocks(:)
   type(sector)               :: reference
   integer                    :: ib,ic,isector,nl,nr,checks,states
@@ -39,7 +39,6 @@ contains
              call build_sector(isector,reference)
              do ic=1,size(cuts)
                 bath_type  = baths(ib)
-                ed_mpi_cut = cuts(ic)
                 call get_cut(nl,nr)
                 call build_blocks(isector,nl,nr,blocks)
                 call check_basis()

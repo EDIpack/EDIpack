@@ -1,12 +1,9 @@
 MODULE ED_MPI
   !:synopsis: Distributed transposes and section-wise vector transfers.
-#ifdef _MPI
   USE MPI
   USE SF_MPI, only: get_size_MPI,get_rank_MPI
-#endif
   implicit none
   private
-#ifdef _MPI
   !
   !
   ! One contiguous electronic Fock range per active rank. The parent
@@ -87,14 +84,12 @@ MODULE ED_MPI
   interface scatter_basis_sections_MPI
      module procedure scatter_basis_d,scatter_basis_c
   end interface
-#endif
 
 
 
 
 contains
 
-#ifdef _MPI
 
 
 
@@ -304,7 +299,6 @@ contains
 #undef GATHER_VECTOR_PROC
 #undef ALLGATHER_VECTOR_PROC
 #undef SCATTER_BASIS_PROC
-#endif
 
 
 END MODULE ED_MPI

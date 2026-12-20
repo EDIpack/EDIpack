@@ -1,6 +1,6 @@
 ! Run in separate clean directories with the same inputED.in.
 ! Write a reference on one rank with "serial /path/to/reference".
-! Read it on every rank with "balanced" or "imp_bath" and the same
+! Read it on every rank with "balanced" and the same
 ! path. Compile with -D_CMPLX_NORMAL for a complex normal library.
 ! Define REFERENCE to write the serial result with master.
 program solver_normal
@@ -19,13 +19,16 @@ program solver_normal
   complex(8)             :: h(1,1,2,2),rdm(16,16),basis(1,1,2,2,2)
   complex(8),allocatable :: values(:,:,:,:,:),chi(:,:,:),den(:,:),exct(:,:,:,:)
   !
-  call init_MPI()
-  call MPI_Comm_size(MPI_COMM_WORLD,np,ierr)
   call get_command_argument(1,mode)
   call get_command_argument(2,path)
   reference = mode=="serial"
+  np = 1
+  if(.not.reference)then
+     call init_MPI()
+     call MPI_Comm_size(MPI_COMM_WORLD,np,ierr)
+  endif
   if(reference.and.np/=1)error stop "solver_normal: serial reference needs one rank"
-  if(.not.reference.and.mode/="balanced".and.mode/="imp_bath")error stop "solver_normal: invalid mode"
+  if(.not.reference.and.mode/="balanced")error stop "solver_normal: invalid mode"
   if(len_trim(path)==0)error stop "solver_normal: missing reference path"
   call ed_read_input("inputED.in")
   if(ed_mode/="normal".or.Norb/=2.or.Nspin/=1.or.Nph/=0.or.Nbath<2)&
@@ -33,7 +36,6 @@ program solver_normal
 #ifdef REFERENCE
   if(.not.reference)error stop "solver_normal: master writes the serial reference only"
 #else
-  if(.not.reference)ed_mpi_cut = mode
 #endif
   if(reference)ed_sparse_H = .true.
   lanc_dim_threshold = 4
@@ -112,7 +114,7 @@ program solver_normal
   call compare("exciton",reshape(exct,[size(exct)]))
   close(unit)
   call ed_finalize_solver()
-  call finalize_MPI()
+  if(.not.reference)call finalize_MPI()
   print *,trim(mode)," maximum absolute error ",error
 contains
   subroutine compare(label,x)

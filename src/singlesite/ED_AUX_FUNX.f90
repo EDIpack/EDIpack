@@ -6,10 +6,8 @@ MODULE ED_AUX_FUNX
   !
   USE ED_INPUT_VARS
   USE ED_VARS_GLOBAL
-#ifdef _MPI
   USE ED_MPI, only: scatter_sections_MPI,gather_sections_MPI,&
        allgather_sections_MPI,scatter_basis_sections_MPI
-#endif
   USE SF_TIMER
   USE SF_LINALG, only: eye
   USE SF_SPIN
@@ -97,9 +95,8 @@ MODULE ED_AUX_FUNX
   public :: ed_set_G_ph
   !
   ! Return scalar level counts Nleft,Nright per spin using Ns, Norb,
-  ! bath_type and ed_mpi_cut. imp_bath keeps only the impurity on L.
-  ! balanced keeps whole replicas and breaks ties toward smaller L.
-  ! Invalid geometry, incomplete replicas or unknown names stop.
+  ! bath_type. The cut keeps whole replicas and breaks ties toward
+  ! smaller L. Invalid geometry or incomplete replicas stop.
   ! All ranks use identical inputs and compute the cut locally.
   public :: get_cut
   !
@@ -155,7 +152,6 @@ MODULE ED_AUX_FUNX
   ! ED_MPI handles each of the DimPh sections in rank order.
   ! Scatter reads on root, gather writes on root, allgather on all.
   ! Basis columns follow the same convention. Null ranks do no work.
-#ifdef _MPI
   interface scatter_vector_MPI
      !
      ! Scatter the vector :math:`\vec{V}` into the smaller parts :math:`\vec{V}_{t}` on each thread such that :math:`\sum_{t}{\rm size}(\vec{V}_t) = {\rm size}(\vec{V})`
@@ -185,7 +181,6 @@ MODULE ED_AUX_FUNX
   public :: scatter_basis_MPI
   public :: gather_vector_MPI
   public :: allgather_vector_MPI
-#endif
 
 
 contains
@@ -211,14 +206,7 @@ contains
     !
     ! Round the midpoint down to a group boundary, keeping all
     ! impurity levels on L even when they exceed half the system.
-    select case(to_lower(str(ed_mpi_cut)))
-    case("imp_bath")
-       Nleft = Norb
-    case("balanced")
-       Nleft = max(Norb,(Ns/width/2)*width)
-    case default
-       error stop "get_cut: invalid ed_mpi_cut"
-    end select
+    Nleft = max(Norb,(Ns/width/2)*width)
     !
     ! Count the remaining levels on R.
     Nright = Ns-Nleft
@@ -674,7 +662,6 @@ contains
   !AUXILIARY COMPUTATIONAL ROUTINES ARE HERE BELOW:
   !##################################################################
   !##################################################################
-#ifdef _MPI
   subroutine d_scatter_vector_MPI(MpiComm,v,vloc)
     integer,intent(in)        :: MpiComm
     real(8),intent(in)        :: v(:)
@@ -738,7 +725,6 @@ contains
     !
     call scatter_basis_sections_MPI(MpiComm,v,vloc,DimPh)
   end subroutine c_scatter_basis_MPI
-#endif
 
 
 
@@ -1069,9 +1055,7 @@ end function check_diag_impHloc
     !
     if(nread==0d0)return
     master=.true.
-#ifdef _MPI    
     if(check_MPI())master  = get_master_MPI()
-#endif
     !
     if(master)then
        !check actual value of the density *ntmp* with respect to goal value *nread*
@@ -1158,12 +1142,10 @@ end function check_diag_impHloc
        close(unit)
        !
     endif
-#ifdef _MPI
     if(check_MPI())then
        call Bcast_MPI(MPI_COMM_WORLD,converged)
        call Bcast_MPI(MPI_COMM_WORLD,var)
     endif
-#endif
   end subroutine ed_search_variable
 
 
@@ -1202,9 +1184,7 @@ end function check_diag_impHloc
     !
     if(nread==0d0)return
     master=.true.
-#ifdef _MPI    
     if(check_MPI())master  = get_master_MPI()
-#endif
     !
     if(master)then
        !
@@ -1319,12 +1299,10 @@ end function check_diag_impHloc
        var_old  = var
        !
     endif
-#ifdef _MPI
     if(check_MPI())then
        call Bcast_MPI(MPI_COMM_WORLD,converged)
        call Bcast_MPI(MPI_COMM_WORLD,var)
     endif
-#endif
   end subroutine search_chemical_potential
 
 

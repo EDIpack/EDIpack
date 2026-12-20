@@ -1,9 +1,7 @@
 MODULE ED_MPI_NORMAL
   USE ED_HAMILTONIAN_NORMAL_COMMON
-#ifdef _MPI
   USE ED_MPI, only: open_fock_MPI,close_fock_MPI,delete_transpose_MPI
   USE ED_BLOCKS, only: block,build_blocks,open_blocks_MPI,close_blocks_MPI,delete_blocks
-#endif
   implicit none
   private
   !
@@ -14,11 +12,9 @@ MODULE ED_MPI_NORMAL
   integer,parameter,public :: HXV_DENSE=0
   public :: normal_min_local,normal_HxV_method
   public :: open_normal_MPI,close_normal_MPI
-#ifdef _MPI
   integer,protected,public :: normal_comm=MPI_COMM_NULL
   type(block),allocatable,protected,public :: blocks(:)
   integer,protected,public :: nl,nr
-#endif
   !
   ! Open collectively after build_sector. required is the minimum
   ! local Krylov length for Fock and block layouts. Return [nl,active]
@@ -78,7 +74,6 @@ contains
     select case(distribution)
     case(NORMAL_UPDW)
        call split_updw_MPI()
-#ifdef _MPI
        normal_comm = MpiComm
     case(NORMAL_FOCK)
        call split_fock_MPI(required,normal_comm)
@@ -86,13 +81,10 @@ contains
        call get_cut(nl,nr)
        call build_blocks(Hsector%index,nl,nr,blocks)
        call open_blocks_MPI(blocks,nl,required,normal_comm,layout)
-#endif
     case default
        error stop "open_normal_MPI: invalid distribution"
     end select
-#if defined(_MPI) && defined(_DEBUG)
     if(MpiStatus.and.ed_verbose>4)call print_normal_MPI(distribution)
-#endif
   end subroutine open_normal_MPI
 
 
@@ -101,7 +93,6 @@ contains
     !
     mpiAllThreads=.true.
     ! Keep at most one rank per down-spin state.
-#ifdef _MPI
     if(MpiStatus)then
        if(DimDw < MpiSize)then
           if(MpiMaster.AND.ed_verbose>4)write(*,*)"Reducing N_cpu to DimDw:",DimDw,MpiSize-DimDw
@@ -129,7 +120,6 @@ contains
           MpiSize = Get_Size_MPI(MpiComm)
        endif
     endif
-#endif
     !
     !Dw split:
     mpiQdw = DimDw/MpiSize
@@ -149,7 +139,6 @@ contains
 
   end subroutine split_updw_MPI
 
-#ifdef _MPI
   subroutine split_fock_MPI(required,comm)
     integer,intent(in)  :: required
     integer,intent(out) :: comm
@@ -178,7 +167,6 @@ contains
     mpiR = DimUp*mpiRdw
   end subroutine split_fock_MPI
 
-#ifdef _DEBUG
   subroutine print_normal_MPI(distribution)
     integer,intent(in) :: distribution
     integer            :: irank
@@ -199,13 +187,10 @@ contains
        call Barrier_MPI(MpiComm)
     endif
   end subroutine print_normal_MPI
-#endif
-#endif
 
   subroutine close_normal_MPI()
     integer            :: ierr
     !
-#ifdef _MPI
     if(.not.MpiStatus)return
     select case(distribution)
     case(NORMAL_BLOCKS)
@@ -235,6 +220,5 @@ contains
     mpiIstart = 0
     mpiIend = 0
     mpiIshift = 0
-#endif
   end subroutine close_normal_MPI
 END MODULE ED_MPI_NORMAL

@@ -383,12 +383,10 @@ contains
     integer                       :: o1, o2, o3, o4
     character(len=1)              :: s1, s2, s3, s4
     !
-#ifdef _MPI    
     if(check_MPI())then
        master=get_Master_MPI()
        rank  =get_Rank_MPI()
     endif
-#endif
     inquire(file=str(ufile)//str(ed_file_suffix)//".restart",exist=ufile_exists)
     if(.not.ufile_exists)stop "read_umatrix_file ERROR: indicated file does not exist"
     if(ed_verbose>0)write(LOGfile,"(A)")'Reading interaction Hamiltonian from file '//trim(ufile)//reg(ed_file_suffix)//".restart"

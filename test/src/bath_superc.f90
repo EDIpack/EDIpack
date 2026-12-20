@@ -6,13 +6,12 @@ program bath_superc
   USE ED_SETUP, only: get_superc_sector_dimension
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_dump_matrix
   USE ED_AUX_FUNX, only: get_cut
-  USE ED_INPUT_VARS, only: ed_mpi_cut
   USE ED_BLOCKS
   USE ED_OPERATORS
   USE ED_OPERATORS_SUPERC
   implicit none
   character(8),parameter  :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
-  character(8),parameter  :: cuts(*)=[character(8)::"imp_bath","balanced"]
+  character(8),parameter :: cuts(1)=[character(8)::"balanced"]
   type(block),allocatable :: blocks(:)
   integer                 :: ib,ic,nl,nr,s,k,checks
   real(8)                 :: err
@@ -45,7 +44,6 @@ program bath_superc
         err = 0d0
         do Nbath=0,merge(4,3,bath_type=="hybrid")
            call prepare()
-           ed_mpi_cut = cuts(ic)
            call get_cut(nl,nr)
            allocate(getSz(2*Ns+1),getDim(2*Ns+1))
            do s=1,2*Ns+1

@@ -8,19 +8,16 @@ MODULE ED_HAMILTONIAN_NONSU2_DIRECT_HxV
 
   !>Sparse Mat-Vec direct on-the-fly product 
   public  :: directMatVec_nonsu2_main
-#ifdef _MPI
   ! Electronic Fock rows MpiIstart:MpiIend on MpiComm, in rank order.
   ! v and Hv contain Nloc local coefficients. Requires the matching
   ! Fock sector and, for stored products, the distributed CSR rows.
   ! This entry point does not accept a factorized block layout.
   public :: directMatVec_MPI_nonsu2_main
-#endif
 
 contains
 
 
 
-#ifdef _MPI
   subroutine directMatVec_MPI_nonsu2_main(Nloc,v,Hv)
     USE ED_MPI, only: collect_fock_MPI
     integer                :: Nloc
@@ -33,7 +30,6 @@ contains
     call collect_fock_MPI(MpiFock,v)
     call direct_rows(MpiFock%cvec,Hv,MpiIshift)
   end subroutine directMatVec_MPI_nonsu2_main
-#endif
 
 
   subroutine directMatVec_nonsu2_main(Nloc,vin,Hv)

@@ -4,10 +4,8 @@ MODULE ED_SPARSE_MATRIX
   !
   !
   USE ED_INPUT_VARS
-#ifdef _MPI
   USE SF_MPI
   USE MPI
-#endif
   implicit none
   private
 
@@ -31,13 +29,11 @@ MODULE ED_SPARSE_MATRIX
      integer                                   :: Nrow !the total number of rows
      integer                                   :: Ncol !the total number of columns
      logical                                   :: status=.false. !Allocation status
-#ifdef _MPI
      type(sparse_row_csr),dimension(:),pointer :: loc !the array of :f:var:`sparse_row_csr` for the diagonal blocks
      integer                                   :: istart=0 !starting index for the MPI decomposition of the sparse matrix
      integer                                   :: iend=0   !ending index for the MPI decomposition of the sparse matrix
      integer                                   :: ishift=0 !integer shift index for the MPI decomposition of the sparse matrix
      logical                                   :: mpi=.false.
-#endif
   end type sparse_matrix_csr
 
 
@@ -48,9 +44,7 @@ MODULE ED_SPARSE_MATRIX
      ! Initialization of the :f:var:`sparse_matrix_csr` via memory allocation. An empty matrix is returned 
      !
      module procedure :: sp_init_matrix_csr
-#ifdef _MPI
      module procedure :: mpi_sp_init_matrix_csr
-#endif
   end interface sp_init_matrix
 
 
@@ -58,9 +52,7 @@ MODULE ED_SPARSE_MATRIX
   !DELETE SPARSE MATRIX 
   interface sp_delete_matrix
      module procedure :: sp_delete_matrix_csr
-#ifdef _MPI
      module procedure :: mpi_sp_delete_matrix_csr
-#endif
   end interface sp_delete_matrix
 
 
@@ -84,10 +76,8 @@ MODULE ED_SPARSE_MATRIX
      !
      module procedure :: sp_dump_matrix_csr_d
      module procedure :: sp_dump_matrix_csr_c
-#ifdef _MPI
      module procedure :: mpi_sp_dump_matrix_csr_d
      module procedure :: mpi_sp_dump_matrix_csr_c
-#endif
   end interface sp_dump_matrix
 
   interface sp_copy_matrix
@@ -130,14 +120,12 @@ MODULE ED_SPARSE_MATRIX
       module procedure :: sp_transpose_matvec_matrix_csr_d
   end interface sp_Tmatvec_matrix
 
-#ifdef _MPI  
   interface sp_set_mpi_matrix
      !
      !  Set up the MPI parameters in the :f:var:`sparse_matrix_csr` for automatic spread of the values across the threads
      !
      module procedure :: sp_set_mpi_matrix_csr
   end interface sp_set_mpi_matrix
-#endif
 
   !Linked-List Sparse Matrix
   public :: sparse_matrix_csr
@@ -154,9 +142,7 @@ MODULE ED_SPARSE_MATRIX
   public :: sp_matmul_matrix
   public :: sp_matvec_matrix
   public :: sp_Tmatvec_matrix
-#ifdef _MPI
   public :: sp_set_mpi_matrix
-#endif
 
 
 
@@ -219,7 +205,6 @@ contains
     integer,optional                      :: N1
     integer                               :: i,Ncol,Nloc
     !
-#ifdef _MPI
 #ifdef _DEBUG
     if(ed_verbose>4)write(Logfile,"(A)")"DEBUG MPI_sp_init_matrix_csr: allocate sparse"
 #endif
@@ -242,9 +227,6 @@ contains
        allocate(sparse%loc(i)%cols(0)) !empty array
     end do
     !
-#else
-  STOP "mpi_sp_init_matrix_csr called in a non-mpi build"
-#endif
   end subroutine mpi_sp_init_matrix_csr
 
 
@@ -288,7 +270,6 @@ contains
     integer                              :: i
     type(sparse_row_csr),pointer          :: row
     !
-#ifdef _MPI
 #ifdef _DEBUG
     if(ed_verbose>4)write(Logfile,"(A)")"DEBUG MPI_sp_delete_matrix_csr: delete sparse"
 #endif
@@ -317,9 +298,6 @@ contains
     sparse%ishift=0
     sparse%mpi=.false.
     !
-#else
-    STOP "mpi_sp_delete_matrix_csr called in a non-mpi build"
-#endif
   end subroutine mpi_sp_delete_matrix_csr
 
 
@@ -417,7 +395,6 @@ contains
     integer                               :: column,pos
     logical                               :: iadd
     !
-#ifdef _MPI
 #ifdef _DEBUG
     if(ed_verbose>5)write(Logfile,"(A,2I8)")"DEBUG MPI_sp_insert_element_csr_d: insert element in sparse @",i,j
 #endif
@@ -446,9 +423,6 @@ contains
     !
     if(row%Size > sparse%Ncol)stop "mpi_sp_insert_element_csr ERROR: row%Size > sparse%Ncol"
     !
-#else
-  STOP "mpi_sp_insert_element_csr_d called in a non-mpi build"
-#endif
   end subroutine mpi_sp_insert_element_csr_d
 
   subroutine mpi_sp_insert_element_csr_c(MpiComm,sparse,value,i,j)
@@ -460,7 +434,6 @@ contains
     integer                               :: column,pos
     logical                               :: iadd
     !
-#ifdef _MPI
 #ifdef _DEBUG
     if(ed_verbose>5)write(Logfile,"(A,2I8)")"DEBUG MPI_sp_insert_element_csr_c: insert element in sparse @",i,j
 #endif
@@ -497,9 +470,6 @@ contains
     !
     if(row%Size > sparse%Ncol)stop "mpi_sp_insert_element_csr ERROR: row%Size > sparse%Ncol"
     !
-#else
-  STOP "mpi_sp_insert_element_csr_c called in a non-mpi build"
-#endif
   end subroutine mpi_sp_insert_element_csr_c
 
 
@@ -591,9 +561,7 @@ contains
     !
     ! Validate the source before replacing an existing destination.
     if(.not.A%status)error stop "sp_hconjg_matrix: A is not initialized"
-#ifdef _MPI
     if(A%mpi.or.B%mpi)error stop "sp_hconjg_matrix: distributed A or B"
-#endif
     if(B%status)then
        if(associated(A%row,B%row))error stop "sp_hconjg_matrix: A and B share rows"
     endif
@@ -899,7 +867,6 @@ contains
 
 
 
-#ifdef _MPI
   subroutine mpi_sp_dump_matrix_csr_d(MpiComm,sparse,matrix)
     integer                              :: MpiComm !MPI global communicator
     type(sparse_matrix_csr),intent(in)   :: sparse
@@ -979,12 +946,10 @@ contains
     call AllReduce_MPI(MpiCOmm,Matrix_tmp,Matrix)
     !
   end subroutine mpi_sp_dump_matrix_csr_c
-#endif
 
 
 
 
-#ifdef _MPI
   subroutine sp_set_mpi_matrix_csr(MpiComm,sparse,istart,iend,ishift)
     integer                               :: MpiComm !MPI global communicator
     type(sparse_matrix_csr),intent(inout) :: sparse
@@ -1014,7 +979,6 @@ contains
        stop
     endif
   end subroutine sp_test_matrix_mpi
-#endif
 
 
 

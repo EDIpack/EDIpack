@@ -21,7 +21,7 @@ ifeq ($(PLAT),gnu)
 FFLAG = -O2 -ffree-line-length-none 
 DFLAG = -O2 -p -g -fimplicit-none -Wsurprising  -Waliasing -fwhole-file -fcheck=all -pedantic -fbacktrace -ffree-line-length-none
 OFLAG = -O3 -ffast-math -march=native -funroll-loops -ffree-line-length-none
-FPPFLAG =-cpp -D_MPI
+FPPFLAG =-cpp
 endif
 
 ##$ Extends the implicit support of the Makefile to .f90 files

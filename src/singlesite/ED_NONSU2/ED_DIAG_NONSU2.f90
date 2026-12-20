@@ -158,16 +158,13 @@ contains
           allocate(eig_basis(vecDim,Neigen))
           eig_basis=zero
           !
-#ifdef _MPI
           solver_comm = nonsu2_comm
           if(.not.MpiStatus.or.solver_comm/=MPI_COMM_NULL)then
-#endif
           select case (lanc_method)
           case default       !use P-ARPACK
 #ifdef _DEBUG
              if(ed_verbose>2)write(Logfile,"(A)")"DEBUG ed_diag_c NONSU2: calling P-Arpack"
 #endif
-#ifdef _MPI
              if(MpiStatus)then
                 call sp_eigh(solver_comm,spHtimesV_cc,eig_values,eig_basis,&
                      Nblock,&
@@ -181,20 +178,12 @@ contains
                      tol=lanc_tolerance,&
                      iverbose=(ed_verbose>3))
              endif
-#else
-             call sp_eigh(spHtimesV_cc,eig_values,eig_basis,&
-                  Nblock,&
-                  Nitermax,&
-                  tol=lanc_tolerance,&
-                  iverbose=(ed_verbose>3))
-#endif
              !
              !
           case ("lanczos")   !use Simple Lanczos
 #ifdef _DEBUG
              if(ed_verbose>2)write(Logfile,"(A)")"DEBUG ed_diag_d NONSU2: calling Lanczos"
 #endif
-#ifdef _MPI
              if(MpiStatus)then
                 call sp_lanc_eigh(solver_comm,spHtimesV_cc,eig_values(1),eig_basis(:,1),Nitermax,&
                      iverbose=(ed_verbose>3),threshold=lanc_tolerance)
@@ -202,14 +191,8 @@ contains
                 call sp_lanc_eigh(spHtimesV_cc,eig_values(1),eig_basis(:,1),Nitermax,&
                      iverbose=(ed_verbose>3),threshold=lanc_tolerance)
              endif
-#else
-             call sp_lanc_eigh(spHtimesV_cc,eig_values(1),eig_basis(:,1),Nitermax,&
-                  iverbose=(ed_verbose>3),threshold=lanc_tolerance)
-#endif
           end select
-#ifdef _MPI
           endif
-#endif
           !
           if(MpiMaster.AND.ed_verbose>3)write(LOGfile,*)""
           ! Restore Fock order once per converged serial eigenvector.
@@ -222,9 +205,7 @@ contains
              deallocate(eig_basis_tmp)
           endif
           call delete_Hv_sector_nonsu2()
-#ifdef _MPI
           if(MpiStatus)call Bcast_MPI(MpiComm,eig_values)
-#endif
           !
           !
        else
@@ -239,7 +220,6 @@ contains
           if(dim==1)eig_basis_tmp(dim,dim)=one
           !
           call delete_Hv_sector_nonsu2()
-#ifdef _MPI
           if(MpiStatus)then
              call Bcast_MPI(MpiComm,eig_values)
              vecDim = vecDim_Hv_sector_nonsu2(isector)
@@ -249,10 +229,6 @@ contains
              allocate(eig_basis(Dim,Neigen)) ; eig_basis=zero
              eig_basis = eig_basis_tmp(:,1:Neigen)
           endif
-#else
-          allocate(eig_basis(Dim,Neigen)) ; eig_basis=zero
-          eig_basis = eig_basis_tmp(:,1:Neigen)
-#endif
        endif
        !
        if(ed_verbose>=3.AND.MPIMASTER)call stop_timer

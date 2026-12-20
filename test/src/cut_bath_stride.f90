@@ -1,10 +1,10 @@
 program cut_bath_stride
-  USE ED_INPUT_VARS, only: Norb,bath_type,ed_mpi_cut
+  USE ED_INPUT_VARS, only: Norb,bath_type
   USE ED_VARS_GLOBAL, only: Ns
   USE ED_AUX_FUNX, only: get_cut,get_cut_bath_stride
   implicit none
   character(8),parameter :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
-  character(8),parameter :: cuts(*)=[character(8)::"imp_bath","balanced"]
+  character(8),parameter :: cuts(1)=[character(8)::"balanced"]
   integer                :: ib,ic,Nbath,checks,replicas
   !
   checks = 0
@@ -54,13 +54,11 @@ contains
     end select
     !
     bath_type  = bath
-    ed_mpi_cut = cut
     call get_cut(nl,nr)
     call get_cut_bath_stride(stride,nl,nr,left,right)
     !
     ! Check the split against all admissible cut positions.
     if(nl+nr/=ns.or.nl<no.or.nr<0.or.mod(nl-no,width)/=0)error stop "invalid cut"
-    if(cut=="imp_bath".and.nl/=no)error stop "impurity cut"
     if(cut=="balanced")then
        do i=no,ns,width
           if(abs(2*i-ns)<abs(nl-nr))error stop "unbalanced cut"

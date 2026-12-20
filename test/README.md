@@ -49,10 +49,10 @@ for rev in master HEAD; do
     git rev-parse "$rev" > "$work/$rev.sha"
     git archive "$rev" | tar -x -C "$work/$rev"
     b="$work/$rev-build"
-    cmake -S "$work/$rev" -B "$b" -DUSE_MPI=ON -DWITH_INEQ=OFF \
+    cmake -S "$work/$rev" -B "$b" -DWITH_INEQ=OFF \
         -DCMAKE_Fortran_COMPILER="$(command -v mpif90)"
     cmake --build "$b" --target edipack -j6
-    mpif90 -O2 -cpp -D_MPI -ffree-line-length-none -J"$b" \
+    mpif90 -O2 -cpp -ffree-line-length-none -J"$b" \
         -I"$b/include/edipack" $(pkg-config --cflags scifor) \
         test/src/COMMON.f90 test/src/compare_superc.f90 "$b/libedipack.a" \
         -L"$(pkg-config --variable=libdir scifor)" -lscifor \

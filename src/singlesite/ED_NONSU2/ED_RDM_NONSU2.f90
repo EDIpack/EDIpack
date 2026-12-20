@@ -17,7 +17,7 @@ MODULE ED_RDM_NONSU2
   !
   ! Collectively recover the saved states in global Fock order.
   ! On rank zero trace all bath levels and phonons irrespective of
-  ! ED_MPI_CUT. Return the replicated (4**Norb,4**Norb) matrix
+  ! Return the replicated (4**Norb,4**Norb) matrix
   ! in impurity order 1 + up + 2**Norb*down.
   public :: imp_rdm_nonsu2
   !
@@ -87,9 +87,7 @@ contains
        if(allocated(v_state))deallocate(v_state)
        !
     enddo
-#ifdef _MPI
     if(MpiStatus)call Bcast_MPI(MpiComm,impurity_density_matrix)
-#endif
     !Useful prints to test:
     if(MPIMASTER .and. ed_verbose>2)then
        if(Norb==1)then

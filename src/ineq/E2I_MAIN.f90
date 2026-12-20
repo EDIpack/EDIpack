@@ -2,6 +2,7 @@ module E2I_MAIN
   !:synopsis: Main solver routines, inequivalent sites version
   !Contains routine that initialize, run and finalize the Impurity model solver
   USE EDIPACK
+  USE ED_MAIN, only: solve_site
   USE ED_INPUT_VARS
   !
   USE E2I_VARS_GLOBAL
@@ -132,10 +133,8 @@ contains
        !set the ilat-th lambda vector basis for the replica bath
        call ed_init_solver(bath(ilat,:))
     enddo
-#ifdef _MPI
 
     if(check_MPI())call Barrier_MPI()
-#endif
     call ed_reset_suffix
     !
     !This follows because Nsectors is defined after ED is initialized
@@ -205,17 +204,15 @@ contains
     !
     integer                                       :: mpi_err 
     !
-#ifdef _MPI    
     if(check_MPI())then
        MPI_ID     = get_Rank_MPI()
        MPI_SIZE   = get_Size_MPI()
        MPI_MASTER = get_Master_MPI()
     endif
-#endif
     !
     mpi_lanc_=.false.;if(present(mpi_lanc))mpi_lanc_=mpi_lanc
     !
-    flag_gf_=.true.;if(present(flag_gf))flag_gf=flag_gf_
+    flag_gf_=.true.;if(present(flag_gf))flag_gf_=flag_gf
     !
     ! Check dimensions
     Nineq=size(bath,1)
@@ -276,7 +273,7 @@ contains
           !
           if(MPI_MASTER)call save_input_file(str(ed_input_file))
           !
-          call ed_solve(bath(ilat,:),flag_gf=flag_gf_,flag_mpi=mpi_lanc_)
+          call solve_site(bath(ilat,:),flag_gf_,.false.)
           !
           neigen_total_tmp(ilat)      = lanc_nstates_total
           call ed_get_neigen_sector ( neigen_sector_tmp(ilat,:) )
@@ -288,16 +285,14 @@ contains
           call ed_get_exct( exct_tmp(ilat,1:4,1:Norb,1:Norb) )
           call ed_get_eimp( e_tmp(ilat,:) )
           call ed_get_doubles( dd_tmp(ilat,:) )
-          call ed_get_sp_dm( single_particle_density_matrix_tmp(ilat,:,:,:,:) )
+          ! SUPERC does not build the single-particle density matrix.
+          if(ed_mode/="superc")call ed_get_sp_dm(single_particle_density_matrix_tmp(ilat,:,:,:,:))
           if(RDM_FLAG)call ed_get_impurity_rdm( impurity_density_matrix_tmp(ilat,:,:) )
        enddo
-#ifdef _MPI
-       call Barrier_MPI()
-#endif
+       if(check_MPI())call Barrier_MPI()
        if(MPI_MASTER)call stop_timer
        call ed_reset_suffix
        !
-#ifdef _MPI
        if(check_MPI())then
           call AllReduce_MPI(MPI_COMM_WORLD,dens_tmp,dens_ineq)
           call AllReduce_MPI(MPI_COMM_WORLD,docc_tmp,docc_ineq)
@@ -307,6 +302,8 @@ contains
           call AllReduce_MPI(MPI_COMM_WORLD,exct_tmp,exct_ineq)
           call AllReduce_MPI(MPI_COMM_WORLD,e_tmp,e_ineq)
           call AllReduce_MPI(MPI_COMM_WORLD,dd_tmp,dd_ineq)
+          if(ed_mode/="superc")call AllReduce_MPI(MPI_COMM_WORLD,&
+               single_particle_density_matrix_tmp,single_particle_density_matrix_ineq)
           call AllReduce_MPI(MPI_COMM_WORLD,impurity_density_matrix_tmp,impurity_density_matrix_ineq)
           neigen_sector_ineq=0
           neigen_total_ineq=0
@@ -322,23 +319,11 @@ contains
           exct_ineq               = exct_tmp
           e_ineq                  = e_tmp
           dd_ineq                 = dd_tmp
+          single_particle_density_matrix_ineq = single_particle_density_matrix_tmp
           neigen_sector_ineq      = neigen_sector_tmp
           neigen_total_ineq       = neigen_total_tmp
           impurity_density_matrix_ineq = impurity_density_matrix_tmp
        endif
-#else
-       dens_ineq               = dens_tmp
-       docc_ineq               = docc_tmp
-       mag_ineq                = mag_tmp
-       phisc_ineq              = phisc_tmp
-       argsc_ineq              = argsc_tmp
-       exct_ineq               = exct_tmp
-       e_ineq                  = e_tmp
-       dd_ineq                 = dd_tmp
-       neigen_sector_ineq      = neigen_sector_tmp
-       neigen_total_ineq       = neigen_total_tmp
-       impurity_density_matrix_ineq = impurity_density_matrix_tmp
-#endif
        !
        !
        !
@@ -377,7 +362,7 @@ contains
           call ed_get_exct( exct_ineq(ilat,1:4,1:Norb,1:Norb) )
           call ed_get_eimp( e_ineq(ilat,:) )
           call ed_get_doubles( dd_ineq(ilat,:) )
-          call ed_get_sp_dm( single_particle_density_matrix_ineq(ilat,:,:,:,:) )
+          if(ed_mode/="superc")call ed_get_sp_dm(single_particle_density_matrix_ineq(ilat,:,:,:,:))
           if(RDM_FLAG)call ed_get_impurity_rdm( impurity_density_matrix_ineq(ilat,:,:) )
        enddo
        if(MPI_MASTER)call stop_timer
@@ -399,10 +384,7 @@ contains
     real(8),optional,dimension(Nlat)      :: Jp_ii   !site-dependent values for :f:var:`jp` , overriding the ones in the input file. It has dimension [ :f:var:`nlat`].
     real(8),optional,dimension(Nlat)      :: Jx_ii   !site-dependent values for :f:var:`jx` , overriding the ones in the input file. It has dimension [ :f:var:`nlat`].
     logical,optional                      :: flag_gf   !flag to calculate ( :code:`.true.` ) or not ( :code:`.false.` ) Green's functions and susceptibilities. Default :code:`.true.` .   
-    logical                               :: mpi_lanc_,flag_gf_
-
-    mpi_lanc_=.false.;if(present(mpi_lanc))mpi_lanc_=mpi_lanc
-    flag_gf_=.true.;if(present(flag_gf))flag_gf=flag_gf_    
+    !
     bath_dummy=zero
     call ed_solve_lattice(bath_dummy,mpi_lanc,Uloc_ii,Ust_ii,Jh_ii,Jp_ii,Jx_ii,flag_gf)
   end subroutine ed_solve_lattice_nobath

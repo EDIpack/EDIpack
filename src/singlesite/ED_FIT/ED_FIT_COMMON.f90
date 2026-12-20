@@ -11,10 +11,8 @@ MODULE ED_FIT_COMMON
   USE ED_VARS_GLOBAL  
   USE ED_AUX_FUNX
   USE ED_BATH
-#ifdef _MPI
   USE MPI
   USE SF_MPI
-#endif
 
   implicit none
 

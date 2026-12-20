@@ -472,12 +472,10 @@ contains
     ! pesoBZ = vnorm2/zeta_function
     ! if(finiteT)pesoBZ = vnorm2*exp(-beta*(Ei-Egs))/zeta_function
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,alanc)
        call Bcast_MPI(MpiComm,blanc)
     endif
-#endif
     !
     diag(1:Nlanc)    = alanc(1:Nlanc)
     subdiag(2:Nlanc) = blanc(2:Nlanc)
@@ -538,12 +536,10 @@ contains
     pesoBZ = 1d0
     if(finiteT)pesoBZ = exp(-beta*(Ei-Egs))
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,alanc)
        call Bcast_MPI(MpiComm,blanc)
     endif
-#endif
     diag(1:Nlanc)    = alanc(1:Nlanc)
     subdiag(2:Nlanc) = blanc(2:Nlanc)
     call eigh(diag(1:Nlanc),subdiag(2:Nlanc),Ev=Z(:Nlanc,:Nlanc))

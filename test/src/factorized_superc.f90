@@ -8,7 +8,6 @@ program factorized_superc
   USE ED_HAMILTONIAN_SUPERC_STORED_HxV, only: ed_buildH_superc_main,spMatVec_superc_main
   USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
   USE ED_VARS_GLOBAL, only: getBathStride,spHtimesV_cc
-#ifdef _MPI
   USE MPI
   USE ED_INPUT_VARS, only: lanc_ngfiter
   USE ED_VARS_GLOBAL, only: MpiComm,MpiComm_Global,MpiRank,MpiSize,MpiMaster
@@ -16,17 +15,15 @@ program factorized_superc
        vecDim_Hv_sector_superc,superc_comm,tridiag_Hv_sector_superc
   USE ED_EIGENSPACE, only: sparse_espace,es_init_espace,es_add_state,es_return_cvector,es_delete_espace
   USE SF_SP_LINALG, only: sp_eigh
-#endif
   USE ED_FACTORIZED_HxV
   USE ED_AUX_FUNX, only: get_cut
-  USE ED_INPUT_VARS, only: ed_mpi_cut
   USE ED_BLOCKS
   USE ED_OPERATORS, only: Hleft,Hright,init_operators,delete_operators,&
        factorL=>A,factorR=>B,Target,Nterms
   USE ED_OPERATORS_SUPERC
   implicit none
   character(8),parameter  :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
-  character(8),parameter  :: cuts(*)=[character(8)::"imp_bath","balanced"]
+  character(8),parameter :: cuts(1)=[character(8)::"balanced"]
   real(8),parameter       :: tol=1d-12
   type(block),allocatable :: blocks(:)
   integer                 :: ib,ic,isector,nl,nr,fixture,checks,p,a,n
@@ -35,7 +32,6 @@ program factorized_superc
   logical                 :: replicated
   complex(8),parameter    :: gap=(-0.2d0,0.17d0)
   !
-#ifdef _MPI
   integer :: rank,ierr
   real(8) :: mpi_errors(3,2,4),max_residual=0d0,max_moment=0d0
   !
@@ -43,7 +39,6 @@ program factorized_superc
   call MPI_Comm_rank(MPI_COMM_WORLD,rank,ierr)
   lanc_ngfiter = 5
   mpi_errors = 0
-#endif
   ed_mode = "superc"
   Nph = 0
   DimPh = 1
@@ -73,7 +68,7 @@ program factorized_superc
   Jp_internal = 0.19d0
   !
   hfmode = .true.
-  print *, "bath case imp_bath balanced direct-stored residual"
+  print *, "bath case balanced direct-stored residual"
   checks = 0
   hv_errors = 0d0
   do ib=1,size(baths)
@@ -109,9 +104,7 @@ program factorized_superc
            a = isector
            call ed_buildH_superc_main(a)
            do ic=1,size(cuts)
-              ed_mpi_cut = cuts(ic)
               call get_cut(nl,nr)
-              if(ic==2.and.nl==Norb)error stop "degenerate balanced cut"
               call check_rows(.true.)
               checks = checks+1
            enddo
@@ -120,7 +113,6 @@ program factorized_superc
            call sp_delete_matrix(spH0)
            if(fixture==0)then
               do ic=1,size(cuts)
-                 ed_mpi_cut = cuts(ic)
                  call get_cut(nl,nr)
                  ! Limit only the global reference to internal links.
                  call set_links(nl)
@@ -136,7 +128,6 @@ program factorized_superc
            call set_links(Ns)
            call ed_buildH_superc_main(a)
            do ic=1,size(cuts)
-              ed_mpi_cut = cuts(ic)
               call get_cut(nl,nr)
               call check_rows(.true.)
               checks = checks+1
@@ -144,14 +135,12 @@ program factorized_superc
            call check_direct()
            call sp_delete_matrix(spH0)
            call delete_sector(Hsector)
-#ifdef _MPI
            ! Near the edge, PARPACK often needs a reduced communicator.
            if(fixture==1.and.isector==2*Ns-1)then
               do ic=1,size(cuts)
                  call check_solver()
               enddo
            endif
-#endif
            call set_links(Norb)
         enddo
         print '(a8,i2,4es13.4)',bath_type,fixture,err,raw,residual
@@ -167,7 +156,6 @@ program factorized_superc
         deallocate(dmft_bath%e,dmft_bath%d,dmft_bath%v)
      endif
   enddo
-#ifdef _MPI
   if(rank==0)then
      print *, "Max Fock residual and first Krylov moment error",max_residual,max_moment
      print *, "MPI relative serial, relative stored, absolute stored"
@@ -178,7 +166,6 @@ program factorized_superc
      enddo
   endif
   call MPI_Finalize(ierr)
-#endif
   print *, "sector/cut checks",checks
   print *, "bath cut max-absolute relative-L2 Hermitian"
   do ib=1,size(baths)
@@ -187,7 +174,6 @@ program factorized_superc
      enddo
   enddo
 contains
-#ifdef _MPI
   subroutine check_solver()
     type(sparse_espace)      :: states
     complex(8),allocatable   :: eig(:,:),v(:),seed(:)
@@ -202,7 +188,6 @@ contains
     MpiMaster = rank==0
     MpiStatus = .true.
     call MPI_Comm_size(MpiComm,MpiSize,ierr)
-    ed_mpi_cut = cuts(ic)
     call build_Hv_sector_superc(isector,min_local=12,layout=layout)
     nloc = vecDim_Hv_sector_superc(isector)
     allocate(eig(nloc,1))
@@ -220,10 +205,8 @@ contains
     ! Retrieve after cleanup, with the input cut deliberately changed.
     states = es_init_espace()
     call es_add_state(states,energy(1),eig(:,1),isector,layout=layout)
-    ed_mpi_cut = cuts(3-ic)
     call es_return_cvector(MpiComm,states,1,v)
     call es_delete_espace(states)
-    ed_mpi_cut = cuts(ic)
     allocate(seed(n))
     seed = [(cmplx(sin(dble(i)),cos(dble(i)),8),i=1,n)]
     call tridiag_Hv_sector_superc(isector,seed,alpha,beta,weight)
@@ -249,7 +232,6 @@ contains
     endif
     MpiMaster = .true.
   end subroutine check_solver
-#endif
 
   subroutine set_links(last)
     integer,intent(in) :: last
@@ -417,14 +399,12 @@ contains
     real(8)            :: errors(3),normw
     integer            :: i,j
     !
-#ifdef _MPI
     complex(8),allocatable :: local(:),result(:),global(:)
     real(8)               :: delta(3)
     !
     call init_blocks_MPI(blocks,MPI_COMM_WORLD)
     call init_factorized_HxV_MPI(blocks,is_complex=.true.)
     allocate(local(mpiVecDim),result(mpiVecDim),global(merge(n,0,rank==0)))
-#endif
     ! P maps factored coefficients to global Fock order.
     call init_factorized_HxV(blocks,is_complex=.true.)
     spHtimesV_cc => spMatVec_factorized_c
@@ -443,7 +423,6 @@ contains
        endif
        diff = y(:,j)-phase*w(perm)
        normw = max(norm2(abs(w)),epsilon(1d0))
-#ifdef _MPI
        if(rank==0)global = x(:,j)
        call scatter_blocks_MPI(global,local)
        if(j==1)then
@@ -464,7 +443,6 @@ contains
           endif
           mpi_errors(:,ic,ib) = max(mpi_errors(:,ic,ib),delta)
        endif
-#endif
        errors(1) = max(errors(1),maxval(abs(diff)))
        errors(2) = max(errors(2),norm2(abs(diff))/normw)
     enddo
@@ -480,13 +458,11 @@ contains
     v = 0d0
     call spHtimesV_cc(n,v,w)
     if(any(w/=0d0))error stop "stale H*v"
-#ifdef _MPI
     local = 0
     call apply_factorized_HxV_MPI(local,result)
     if(any(result/=0d0))error stop "stale MPI H*v"
     call delete_factorized_HxV_MPI()
     call delete_blocks_MPI()
-#endif
     nullify(spHtimesV_cc)
     call delete_factorized_HxV()
   end subroutine check_product

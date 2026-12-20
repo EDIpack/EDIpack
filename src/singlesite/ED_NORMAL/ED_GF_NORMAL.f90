@@ -400,12 +400,10 @@ contains
     !so we can safely Bcast the alanc,blanc (known only to the operative group)
     !to every nodes. The master is in charge of this (as a
     !participant of the operative group)
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,alanc)
        call Bcast_MPI(MpiComm,blanc)
     endif
-#endif
     !
     diag(1:Nlanc)    = alanc(1:Nlanc)
     subdiag(2:Nlanc) = blanc(2:Nlanc)
@@ -459,12 +457,10 @@ contains
        endif
     endif
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,alanc)
        call Bcast_MPI(MpiComm,blanc)
     endif
-#endif
     diag(1:Nlanc)    = alanc(1:Nlanc)
     subdiag(2:Nlanc) = blanc(2:Nlanc)
     call eigh(diag(1:Nlanc),subdiag(2:Nlanc),Ev=Z(:Nlanc,:Nlanc))

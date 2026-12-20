@@ -11,13 +11,11 @@ MODULE ED_HAMILTONIAN_NONSU2_STORED_HxV
 
   !>Sparse Mat-Vec product using stored sparse matrix 
   public  :: spMatVec_nonsu2_main
-#ifdef _MPI
   ! Electronic Fock rows MpiIstart:MpiIend on MpiComm, in rank order.
   ! v and Hv contain Nloc local coefficients. Requires the matching
   ! Fock sector and, for stored products, the distributed CSR rows.
   ! This entry point does not accept a factorized block layout.
   public :: spMatVec_MPI_nonsu2_main
-#endif
 
 contains
 
@@ -105,16 +103,12 @@ contains
        enddo
     end select
     !
-#ifdef _MPI
     if(MpiStatus)then
        call sp_set_mpi_matrix(MpiComm,spH0,mpiIstart,mpiIend,mpiIshift)
        call sp_init_matrix(MpiComm,spH0,Dim)
     else
        call sp_init_matrix(spH0,Dim)
     endif
-#else
-    call sp_init_matrix(spH0,Dim)
-#endif
     !
     !-----------------------------------------------!
     !
@@ -163,15 +157,11 @@ contains
     !
     !
     if(present(Hmat))then
-#ifdef _MPI
        if(MpiStatus)then
           call sp_dump_matrix(MpiComm,spH0,Hmat)
        else
           call sp_dump_matrix(spH0,Hmat)
        endif
-#else
-       call sp_dump_matrix(spH0,Hmat)
-#endif          
     endif
     !
   end subroutine ed_buildH_nonsu2_main
@@ -192,7 +182,6 @@ contains
   !PURPOSE: Perform the matrix-vector product H*v used in the
   ! - serial cmplx(H)*cmplx(V)
   !+------------------------------------------------------------------+
-#ifdef _MPI
   subroutine spMatVec_MPI_nonsu2_main(Nloc,v,Hv)
     USE ED_MPI, only: collect_fock_MPI
     integer                :: Nloc
@@ -217,7 +206,6 @@ contains
        end associate
     enddo
   end subroutine spMatVec_MPI_nonsu2_main
-#endif
 
 
   subroutine spMatVec_nonsu2_main(Nloc,v,Hv)

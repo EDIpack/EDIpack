@@ -1,6 +1,6 @@
 FC=mpif90
 FFLAG = -O2 -ffree-line-length-none
-FPPMPI=-cpp -D_MPI
+FPPMPI=-cpp
 FFLAGS= ${FFLAG} ${FPPMPI}
 
 TSTDIR=src

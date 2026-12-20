@@ -335,7 +335,6 @@ contains
        !
     endif
 
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,ed_dens_up)
        call Bcast_MPI(MpiComm,ed_dens_dw)
@@ -347,7 +346,6 @@ contains
        if(allocated(single_particle_density_matrix))call Bcast_MPI(MpiComm,single_particle_density_matrix)
        if(allocated(full_denmat))call Bcast_MPI(MpiComm,full_denmat)
     endif
-#endif
     !
     if(MPIMASTER)then
        call write_observables()
@@ -725,7 +723,6 @@ subroutine local_energy_nonsu2()
 #ifdef _DEBUG
   write(Logfile,"(A)")""
 #endif
-#ifdef _MPI
   if(MpiStatus)then
      call Bcast_MPI(MpiComm,ed_Epot)
      call Bcast_MPI(MpiComm,ed_Eknot)
@@ -737,7 +734,6 @@ subroutine local_energy_nonsu2()
      call Bcast_MPI(MpiComm,ed_Eeph)
      call Bcast_MPI(MpiComm,ed_Eph)
   endif
-#endif
   !
   ed_Eint = ed_Epot
   ed_Epot = ed_Epot + ed_Ehartree

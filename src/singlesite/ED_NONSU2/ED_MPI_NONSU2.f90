@@ -1,9 +1,7 @@
 MODULE ED_MPI_NONSU2
   USE ED_HAMILTONIAN_NONSU2_COMMON
-#ifdef _MPI
   USE ED_MPI, only: open_fock_MPI,close_fock_MPI
   USE ED_BLOCKS, only: block,build_blocks,open_blocks_MPI,close_blocks_MPI,delete_blocks
-#endif
   implicit none
   private
   integer,parameter,public :: HXV_DENSE=0
@@ -14,12 +12,10 @@ MODULE ED_MPI_NONSU2
   ! [nl,active] for MPI blocks and zero otherwise. Excluded ranks
   ! receive MPI_COMM_NULL. Close collectively after product cleanup.
   public :: open_nonsu2_MPI,close_nonsu2_MPI
-#ifdef _MPI
   integer,protected,public :: nonsu2_comm=MPI_COMM_NULL
   type(block),allocatable,protected,public :: blocks(:)
   integer,protected,public :: nl,nr
   logical,protected,public :: phonon_sector=.false.
-#endif
 
 contains
 
@@ -53,7 +49,6 @@ contains
     !
     layout = 0
     mpiAllThreads = .true.
-#ifdef _MPI
     nonsu2_comm = MpiComm
     if(MpiStatus.and.method/=HXV_DENSE)then
        if(Nph/=0)then
@@ -74,7 +69,6 @@ contains
           call split_fock_MPI(required,nonsu2_comm)
        endif
     else
-#endif
        ! Serial vectors and dense Fock rows use the original bounds.
        MpiQ = Dim/MpiSize
        MpiR = 0
@@ -82,15 +76,12 @@ contains
        MpiIshift = MpiRank*MpiQ
        MpiIstart = MpiIshift+1
        MpiIend = MpiIshift+MpiQ+MpiR
-#ifdef _MPI
     endif
 #ifdef _DEBUG
     if(MpiStatus.and.ed_verbose>4)call print_nonsu2_MPI()
 #endif
-#endif
   end subroutine open_nonsu2_MPI
 
-#ifdef _MPI
   subroutine split_fock_MPI(required,comm)
     integer,intent(in)  :: required
     integer,intent(out) :: comm
@@ -121,10 +112,8 @@ contains
     endif
   end subroutine print_nonsu2_MPI
 #endif
-#endif
 
   subroutine close_nonsu2_MPI()
-#ifdef _MPI
     if(.not.MpiStatus)return
     if(allocated(blocks))then
        if(nonsu2_comm/=MPI_COMM_NULL)call close_blocks_MPI(nonsu2_comm)
@@ -142,6 +131,5 @@ contains
     MpiIstart = 0
     MpiIend = 0
     MpiIshift = 0
-#endif
   end subroutine close_nonsu2_MPI
 END MODULE ED_MPI_NONSU2

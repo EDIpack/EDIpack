@@ -13,10 +13,8 @@ MODULE E2I_BATH_FIT
   USE SF_ARRAYS,   only:arange
   USE SF_MISC,     only:assert_shape
   !
-#ifdef _MPI
   USE MPI
   USE SF_MPI
-#endif
 
 
   implicit none
@@ -81,13 +79,11 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     if(ispin_>Nspin)stop "ed_fit_bath_sites error: required spin index > Nspin"
     !
-#ifdef _MPI    
     if(check_MPI())then
        MPI_ID     = get_Rank_MPI()
        MPI_SIZE   = get_Size_MPI()
        MPI_MASTER = get_Master_MPI()
     endif
-#endif
     !
     ! Check dimensions !
     Nsites=size(bath,1)
@@ -121,16 +117,12 @@ contains
        end if
     end do
     !
-#ifdef _MPI
     if(check_MPI())then
        bath=0d0
        call AllReduce_MPI(MPI_COMM_WORLD,bath_tmp,bath)
     else
        bath = bath_tmp
     endif
-#else
-    bath = bath_tmp
-#endif
     !
     call ed_reset_suffix
   end subroutine chi2_fitgf_lattice_normal_n3
@@ -161,13 +153,11 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     if(ispin_>Nspin)stop "ed_fit_bath_sites error: required spin index > Nspin"
     !
-#ifdef _MPI    
     if(check_MPI())then
        MPI_ID     = get_Rank_MPI()
        MPI_SIZE   = get_Size_MPI()
        MPI_MASTER = get_Master_MPI()
     endif
-#endif
     !
     ! Check dimensions !
     Nsites=size(bath,1)
@@ -201,16 +191,12 @@ contains
        end if
     end do
     !
-#ifdef _MPI
     if(check_MPI())then
        bath=0d0
        call AllReduce_MPI(MPI_COMM_WORLD,bath_tmp,bath)
     else
        bath = bath_tmp
     endif
-#else
-    bath = bath_tmp
-#endif
     !
     call ed_reset_suffix
   end subroutine chi2_fitgf_lattice_normal_n4
@@ -241,13 +227,11 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     if(ispin_>Nspin)stop "ed_fit_bath_sites error: required spin index > Nspin"
     !
-#ifdef _MPI    
     if(check_MPI())then
        MPI_ID     = get_Rank_MPI()
        MPI_SIZE   = get_Size_MPI()
        MPI_MASTER = get_Master_MPI()
     endif
-#endif
     !
     ! Check dimensions !
     Nsites=size(bath,1)
@@ -278,16 +262,12 @@ contains
        end if
     end do
     !
-#ifdef _MPI
     if(check_MPI())then
        bath=0d0
        call AllReduce_MPI(MPI_COMM_WORLD,bath_tmp,bath)
     else
        bath = bath_tmp
     endif
-#else
-    bath = bath_tmp
-#endif
     !
     call ed_reset_suffix
   end subroutine chi2_fitgf_lattice_normal_n6
@@ -333,13 +313,11 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     if(ispin_>Nspin)stop "ed_fit_bath_sites error: required spin index > Nspin"
     !
-#ifdef _MPI    
     if(check_MPI())then
        MPI_ID     = get_Rank_MPI()
        MPI_SIZE   = get_Size_MPI()
        MPI_MASTER = get_Master_MPI()
     endif
-#endif
     !
     ! Check dimensions !
     Nsites=size(bath,1)
@@ -374,16 +352,12 @@ contains
        endif
     end do
     !
-#ifdef _MPI
     if(check_MPI())then
        bath=0d0
        call AllReduce_MPI(MPI_COMM_WORLD,bath_tmp,bath)
     else
        bath = bath_tmp
     endif
-#else
-    bath = bath_tmp
-#endif
     !
     call ed_reset_suffix
   end subroutine chi2_fitgf_lattice_superc_n3
@@ -416,13 +390,11 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     if(ispin_>Nspin)stop "ed_fit_bath_sites error: required spin index > Nspin"
     !
-#ifdef _MPI    
     if(check_MPI())then
        MPI_ID     = get_Rank_MPI()
        MPI_SIZE   = get_Size_MPI()
        MPI_MASTER = get_Master_MPI()
     endif
-#endif
     !
     ! Check dimensions !
     Nsites=size(bath,1)
@@ -460,16 +432,12 @@ contains
        endif
     end do
     !
-#ifdef _MPI
     if(check_MPI())then
        bath=0d0
        call AllReduce_MPI(MPI_COMM_WORLD,bath_tmp,bath)
     else
        bath = bath_tmp
     endif
-#else
-    bath = bath_tmp
-#endif
     !
     call ed_reset_suffix
   end subroutine chi2_fitgf_lattice_superc_n4
@@ -503,13 +471,11 @@ contains
     ispin_=1;if(present(ispin))ispin_=ispin
     if(ispin_>Nspin)stop "ed_fit_bath_sites error: required spin index > Nspin"
     !
-#ifdef _MPI    
     if(check_MPI())then
        MPI_ID     = get_Rank_MPI()
        MPI_SIZE   = get_Size_MPI()
        MPI_MASTER = get_Master_MPI()
     endif
-#endif
     !
     ! Check dimensions !
     Nsites=size(bath,1)
@@ -543,16 +509,12 @@ contains
        endif
     end do
     !
-#ifdef _MPI
     if(check_MPI())then
        bath=0d0
        call AllReduce_MPI(MPI_COMM_WORLD,bath_tmp,bath)
     else
        bath = bath_tmp
     endif
-#else
-    bath = bath_tmp
-#endif
     !
     call ed_reset_suffix
   end subroutine chi2_fitgf_lattice_superc_n6

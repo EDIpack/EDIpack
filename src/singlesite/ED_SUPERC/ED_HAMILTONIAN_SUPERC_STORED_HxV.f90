@@ -13,13 +13,11 @@ MODULE ED_HAMILTONIAN_SUPERC_STORED_HxV
 
   !>Sparse Mat-Vec product using stored sparse matrix 
   public  :: spMatVec_superc_main
-#ifdef _MPI
   ! Electronic Fock rows MpiIstart:MpiIend on MpiComm, in rank order.
   ! v and Hv contain Nloc local coefficients. Requires the matching
   ! Fock sector and, for stored products, the distributed CSR rows.
   ! This entry point does not accept a factorized block layout.
   public :: spMatVec_MPI_superc_main
-#endif
 
 contains
 
@@ -71,7 +69,6 @@ contains
     !
     call setup_hybridization_superc(diag_hybr)
     !
-#ifdef _MPI
     if(MpiStatus)then
        call sp_set_mpi_matrix(MpiComm,spH0,mpiIstart,mpiIend,mpiIshift)
        call sp_init_matrix(MpiComm,spH0,Dim)
@@ -83,18 +80,9 @@ contains
        call sp_init_matrix(spH0,Dim)
        !if(DimPh>1) call sp_init_matrix(spH0e_eph,DimEl)
     endif
-#else
-    call sp_init_matrix(spH0,Dim)
-    if(DimPh>1) then
-       call sp_init_matrix(spH0e_eph,DimEl)
-       call sp_init_matrix(spH0_ph,DimPh)
-       call sp_init_matrix(spH0ph_eph,DimPh)
-    end if
-#endif
     !
     !-----------------------------------------------!
     !
-#ifdef _MPI
 #ifdef _DEBUG
     if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/Himp"
 #endif
@@ -134,69 +122,12 @@ contains
     endif
 
 
-#else ! HERE NOT MPI
-#ifdef _DEBUG
-    if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/Himp"
-#endif
-    if(DimPh==1)then
-       call add_impurity_superc(spH0,Hsector%H(1)%map,Ns,MpiIstart,MpiIend)
-    else
-       ! Keep the original phonon indexing outside the electronic builder.
-       associate(Map=>Hsector%H(1)%map)
-         include "stored/Himp.f90"
-         include "stored/Hint.f90"
-       end associate
-    endif
-    !
-    !BATH HAMILTONIAN
-#ifdef _DEBUG
-    if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/Hbath"
-#endif
-    if(Nbath>0)then
-       if(DimPh==1)then
-          call add_bath_superc(spH0,Hsector%H(1)%map,Ns,getBathStride,Hbath_tmp,bath_diag,MpiIstart,MpiIend)
-       else
-          associate(Map=>Hsector%H(1)%map,BathStride=>getBathStride)
-            include "stored/Hbath.f90"
-          end associate
-       endif
-    endif
-    !
-    !IMPURITY- BATH HYBRIDIZATION
-#ifdef _DEBUG
-    if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/Himp_bath"
-#endif
-    if(Nbath>0)then
-       if(DimPh==1)then
-          call add_hybridization_superc(spH0,Hsector%H(1)%map,Ns,getBathStride,diag_hybr,MpiIstart,MpiIend)
-       else
-          associate(Map=>Hsector%H(1)%map,BathStride=>getBathStride)
-            include "stored/Himp_bath.f90"
-          end associate
-       endif
-    endif
-    !
-    if(DimPh>1) then
-       !PHONON TERMS
-#ifdef _DEBUG
-       if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/H_ph"
-#endif
-       include "stored/H_ph.f90"
-       !
-       !ELECTRON-PHONON TERMS
-#ifdef _DEBUG
-       if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_SUPERC: stored/H_e_ph"
-#endif
-       include "stored/H_e_ph.f90"
-    endif
-#endif !IFdef _MPI
     !
     !-----------------------------------------------!
     !
     !
     if(present(Hmat))then
        Hmat=zero
-#ifdef _MPI
        allocate(Htmp_e(Dim,Dim))
        Htmp_e=0.d0
        if(MpiStatus)then
@@ -205,34 +136,6 @@ contains
           call sp_dump_matrix(spH0,Htmp_e)
        endif
        Hmat=Htmp_e
-#else
-       allocate(Htmp_e(DimEl,DimEl)); Htmp_e=0.d0
-       call sp_dump_matrix(spH0,Htmp_e)
-       if(DimPh>1) then
-          allocate(Htmp_ph(DimPh,DimPh));Htmp_ph=0d0
-          allocate(Htmp_eph_ph(DimPh,DimPh));Htmp_eph_ph=0d0
-          allocate(Htmp_eph_e(DimEl,DimEl));Htmp_eph_e=0d0
-          !
-          call sp_dump_matrix(spH0_ph,Htmp_ph)
-!#ifdef _MPI
-          ! if(MpiStatus)then
-          !    call sp_dump_matrix(MpiComm,spH0e_eph,Htmp_eph_e)
-          ! else
-          !    call sp_dump_matrix(spH0e_eph,Htmp_eph_e)
-          ! endif
-!#else
-          call sp_dump_matrix(spH0e_eph,Htmp_eph_e)
-!#endif
-          call sp_dump_matrix(spH0ph_eph,Htmp_eph_ph)
-          !
-          Hmat = kronecker_product(zeye(DimPh),Htmp_e) + &
-               kronecker_product(Htmp_ph,zeye(DimEl)) + &
-               kronecker_product(Htmp_eph_ph,Htmp_eph_e)
-          deallocate(Htmp_ph,Htmp_eph_e,Htmp_eph_ph)
-       else
-          Hmat = Htmp_e
-       endif       
-#endif
        !
        deallocate(Htmp_e)
     endif
@@ -257,7 +160,6 @@ contains
   !PURPOSE: Perform the matrix-vector product H*v used in the
   ! - serial cmplx(H)*cmplx(V)
   !+------------------------------------------------------------------+
-#ifdef _MPI
   subroutine spMatVec_MPI_superc_main(Nloc,v,Hv)
     USE ED_MPI, only: collect_fock_MPI
     integer                :: Nloc
@@ -282,7 +184,6 @@ contains
        end associate
     enddo
   end subroutine spMatVec_MPI_superc_main
-#endif
 
 
   subroutine spMatVec_superc_main(Nloc,v,Hv)

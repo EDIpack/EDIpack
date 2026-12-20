@@ -7,9 +7,7 @@ MODULE ED_HAMILTONIAN_NONSU2
   USE ED_MPI_NONSU2
   USE ED_HAMILTONIAN_NONSU2_FACTORIZED_HxV
   USE ED_BLOCKS, only: block,build_block_permutation,fock_to_blocks
-#ifdef _MPI
   USE ED_BLOCKS, only: scatter_fock_MPI
-#endif
   implicit none
   private
 
@@ -25,9 +23,7 @@ MODULE ED_HAMILTONIAN_NONSU2
   integer,allocatable,protected,public :: nonsu2_permutation(:)
   type(block),allocatable :: serial_blocks(:)
   integer :: method
-#ifdef _MPI
   public :: nonsu2_comm
-#endif
 
 contains
 
@@ -51,40 +47,28 @@ contains
     !
     ! Build the Hamiltonian and select the product on active ranks.
     nullify(spHtimesV_cc)
-#ifdef _MPI
     if(MpiStatus.and.nonsu2_comm==MPI_COMM_NULL)return
-#endif
     select case(method)
     case(HXV_DENSE)
        call ed_buildh_nonsu2_main(isector,Hmat)
     case(HXV_STORED)
-#ifdef _MPI
        if(phonon_sector)MpiStatus = .false.
-#endif
        call ed_buildh_nonsu2_main(isector)
        spHtimesV_cc => spMatVec_nonsu2_main
-#ifdef _MPI
        if(MpiStatus)spHtimesV_cc => spMatVec_MPI_nonsu2_main
        if(phonon_sector)MpiStatus = .true.
-#endif
     case(HXV_DIRECT)
        spHtimesV_cc => directMatVec_nonsu2_main
-#ifdef _MPI
        if(MpiStatus.and..not.phonon_sector)spHtimesV_cc => directMatVec_MPI_nonsu2_main
-#endif
     case(HXV_FACTORIZED)
-#ifdef _MPI
        if(MpiStatus)then
           call build_nonsu2_factors_MPI(blocks,nl,nr)
           spHtimesV_cc => factorizedMatVec_MPI_nonsu2_main
        else
-#endif
           call ed_buildH_factorized_nonsu2(isector,serial_blocks,nleft,nright)
           call build_block_permutation(Hsector,serial_blocks,nleft,nright,nonsu2_permutation)
           spHtimesV_cc => factorizedMatVec_nonsu2_main
-#ifdef _MPI
        endif
-#endif
     case default
        error stop "build_Hv_sector_nonsu2: invalid method"
     end select
@@ -100,23 +84,17 @@ contains
     nullify(spHtimesV_cc)
     select case(method)
     case(HXV_STORED,HXV_DENSE)
-#ifdef _MPI
        if(MpiStatus.and..not.phonon_sector)then
           if(nonsu2_comm/=MPI_COMM_NULL)call sp_delete_matrix(nonsu2_comm,spH0)
        else if(.not.MpiStatus.or.MpiMaster)then
-#endif
           call sp_delete_matrix(spH0)
-#ifdef _MPI
        endif
-#endif
     case(HXV_FACTORIZED)
        if(allocated(serial_blocks))then
           deallocate(nonsu2_permutation)
           call ed_deleteH_factorized_nonsu2(serial_blocks)
-#ifdef _MPI
        else
           if(nonsu2_comm/=MPI_COMM_NULL)call delete_nonsu2_factors_MPI()
-#endif
        endif
     end select
     call close_nonsu2_MPI()
@@ -135,7 +113,6 @@ contains
     integer :: vecDim           !vector or vector chunck dimension  
     integer :: Dim
     !
-#ifdef _MPI
     if(phonon_sector)then
        vecDim = merge(getDim(isector),0,MpiMaster)
        return
@@ -151,12 +128,10 @@ contains
        if(nonsu2_comm/=MPI_COMM_NULL)vecDim = mpiVecDim
        return
     endif
-#endif
     Dim  = getdim(isector)
     MpiQ = Dim
     MpiR = 0
 
-#ifdef _MPI
     if(MpiStatus)then
        ! Dense vectors are scattered independently for each phonon
        ! slice. Each local length must be a multiple of DimPh.
@@ -164,7 +139,6 @@ contains
        MpiR = 0
        if(MpiRank==MpiSize-1)MpiR = mod(Dim/DimPh,MpiSize)*DimPh
     endif
-#endif
     !
     vecDim=MpiQ + MpiR
     !
@@ -195,9 +169,7 @@ contains
        norm2=dot_product(vvinit,vvinit)
        if(norm2>0d0)vvinit=vvinit/sqrt(norm2)
     endif
-#ifdef _MPI
     if(MpiStatus)call bcast_MPI(MpiComm,norm2)
-#endif
     call build_Hv_sector_nonsu2(isector,layout=layout)
     allocate(alanc(Hsector%Nlanc),blanc(Hsector%Nlanc))
     alanc = 0d0
@@ -207,7 +179,6 @@ contains
           allocate(vvloc(size(nonsu2_permutation)))
           call fock_to_blocks(nonsu2_permutation,vvinit,vvloc)
           call sp_lanc_tridiag(spHtimesV_cc,vvloc,alanc,blanc)
-#ifdef _MPI
        else if(MpiFock%parent/=MPI_COMM_NULL)then
           if(nonsu2_comm/=MPI_COMM_NULL)then
              allocate(vvloc(MpiFock%nlocal))
@@ -242,7 +213,6 @@ contains
           if(MpiMaster)call sp_lanc_tridiag(spHtimesV_cc,vvinit,alanc,blanc)
           call bcast_MPI(MpiComm,alanc)
           call bcast_MPI(MpiComm,blanc)
-#endif
        else
           call sp_lanc_tridiag(spHtimesV_cc,vvinit,alanc,blanc)
        endif

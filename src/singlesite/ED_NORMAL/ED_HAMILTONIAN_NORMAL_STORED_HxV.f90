@@ -3,9 +3,7 @@ MODULE ED_HAMILTONIAN_NORMAL_STORED_HxV
   !Constructs each terms of the sector Hamiltonian storing them into different :f:var:`sparse_matrix` instances, implement the corresponding matrix-vector products using stored sparse matrices. 
   !
   USE ED_HAMILTONIAN_NORMAL_COMMON
-#ifdef _MPI
   USE ED_MPI, only: vector_transpose_MPI,collect_fock_MPI
-#endif
   implicit none
   private
 
@@ -17,10 +15,8 @@ MODULE ED_HAMILTONIAN_NORMAL_STORED_HxV
   !>Sparse Mat-Vec product using stored sparse matrix
   public  :: spMatVec_normal_main
   public  :: spMatVec_normal_orbs
-#ifdef _MPI
   public  :: spMatVec_MPI_normal_main
   public  :: spMatVec_MPI_normal_orbs
-#endif
 
 
 contains
@@ -64,9 +60,7 @@ contains
     if(ed_verbose>2)write(Logfile,"(A)")"DEBUG ed_buildH_main NORMAL: build H"
 #endif
     !
-#ifdef _MPI
     if(Mpistatus .AND. MpiComm == MPI_COMM_NULL)return
-#endif
     !
     if(.not.Hsector%status)stop "ed_buildh_main ERROR: Hsector NOT allocated"
     isector=Hsector%index
@@ -119,7 +113,6 @@ contains
     end select
     !
     !
-#ifdef _MPI
     if(MpiStatus)then
        call sp_set_mpi_matrix(MpiComm,spH0d,mpiIstart,mpiIend,mpiIshift)
        call sp_init_matrix(MpiComm,spH0d,DimUp*DimDw)
@@ -137,11 +130,6 @@ contains
        if(DimPh>1) call sp_init_matrix(spH0e_eph,DimUp*DimDw)
        if(either_condition)call sp_init_matrix(spH0nd,DimUp*DimDw)
     endif
-#else
-    call sp_init_matrix(spH0d,DimUp*DimDw)
-    if(DimPh>1) call sp_init_matrix(spH0e_eph,DimUp*DimDw)
-    if(either_condition)call sp_init_matrix(spH0nd,DimUp*DimDw)
-#endif
     call sp_init_matrix(spH0dws(1),DimDw)
     call sp_init_matrix(spH0ups(1),DimUp)
     if(DimPh>1) then
@@ -205,27 +193,19 @@ contains
        allocate(Htmp_dw(DimDw,DimDw));Htmp_dw=zero
        allocate(Hmat_tmp(DimUp*DimDw,DimUp*DimDw));Hmat_tmp=zero
        !
-#ifdef _MPI
        if(MpiStatus)then
           call sp_dump_matrix(MpiComm,spH0d,Hmat_tmp)
        else
           call sp_dump_matrix(spH0d,Hmat_tmp)
        endif
-#else
-       call sp_dump_matrix(spH0d,Hmat_tmp)
-#endif
        !
        if(either_condition)then
           allocate(Hrdx(DimUp*DimDw,DimUp*DimDw));Hrdx=zero
-#ifdef _MPI
           if(MpiStatus)then
              call sp_dump_matrix(MpiComm,spH0nd,Hrdx)
           else
              call sp_dump_matrix(spH0nd,Hrdx)
           endif
-#else
-          call sp_dump_matrix(spH0nd,Hrdx)
-#endif
           Hmat_tmp = Hmat_tmp + Hrdx
           deallocate(Hrdx)
        endif
@@ -241,15 +221,11 @@ contains
           allocate(Htmp_eph_e(DimUp*DimDw,DimUp*DimDw));Htmp_eph_e=zero
           !
           call sp_dump_matrix(spH0_ph,Htmp_ph)
-#ifdef _MPI
           if(MpiStatus)then
              call sp_dump_matrix(MpiComm,spH0e_eph,Htmp_eph_e)
           else
              call sp_dump_matrix(spH0e_eph,Htmp_eph_e)
           endif
-#else
-          call sp_dump_matrix(spH0e_eph,Htmp_eph_e)
-#endif
           call sp_dump_matrix(spH0ph_eph,Htmp_eph_ph)
           !
           Hmat = kronecker_product(eye(Dimph),Hmat_tmp) +     &
@@ -309,9 +285,7 @@ contains
     if(ed_verbose>2)write(Logfile,"(A)")"DEBUG ed_buildH_orbs NORMAL: build H"
 #endif
     !
-#ifdef _MPI
     if(Mpistatus .AND. MpiComm == MPI_COMM_NULL)return
-#endif
     !
     if(.not.Hsector%status)stop "ed_buildh_main ERROR: Hsector NOT set"
     isector=Hsector%index
@@ -364,7 +338,6 @@ contains
     end select
     !
     !
-#ifdef _MPI
     if(MpiStatus)then
        call sp_set_mpi_matrix(MpiComm,spH0d,mpiIstart,mpiIend,mpiIshift)
        call sp_init_matrix(MpiComm,spH0d,DimUp*DimDw)
@@ -376,10 +349,6 @@ contains
        call sp_init_matrix(spH0d,DimUp*DimDw)
        if(DimPh>1) call sp_init_matrix(spH0e_eph,DimUp*DimDw)
     endif
-#else
-    call sp_init_matrix(spH0d,DimUp*DimDw)
-    if(DimPh>1) call sp_init_matrix(spH0e_eph,DimUp*DimDw)
-#endif
     do iud=1,Ns_Ud
        call sp_init_matrix(spH0dws(iud),DimDws(iud))
        call sp_init_matrix(spH0ups(iud),DimUps(iud))
@@ -426,15 +395,11 @@ contains
     if(present(Hmat))then
        Hmat = zero
        allocate(Hmat_tmp(DimUp*DimDw,DimUp*DimDw));Hmat_tmp=zero      
-#ifdef _MPI
        if(MpiStatus)then
           call sp_dump_matrix(MpiComm,spH0d,Hmat_tmp)
        else
           call sp_dump_matrix(spH0d,Hmat_tmp)
        endif
-#else
-       call sp_dump_matrix(spH0d,Hmat_tmp)
-#endif
        do i=1,DimUp*DimDw
           call state2indices(i,[DimUps,DimDws],Indices)
           do iud=1,Ns_Ud
@@ -470,15 +435,11 @@ contains
           allocate(Htmp_eph_e(DimUp*DimDw,DimUp*DimDw));Htmp_eph_e=zero
           !
           call sp_dump_matrix(spH0_ph,Htmp_ph)
-#ifdef _MPI
           if(MpiStatus)then
              call sp_dump_matrix(MpiComm,spH0e_eph,Htmp_eph_e)
           else
              call sp_dump_matrix(spH0e_eph,Htmp_eph_e)
           endif
-#else
-          call sp_dump_matrix(spH0e_eph,Htmp_eph_e)
-#endif
           call sp_dump_matrix(spH0ph_eph,Htmp_eph_ph)
           !
           Hmat = kronecker_product(eye(Dimph),Hmat_tmp) +     &
@@ -764,7 +725,6 @@ contains
   end subroutine spMatVec_normal_orbs
 
 
-#ifdef _MPI
   subroutine spMatVec_mpi_normal_main(Nloc,v,Hv)
     !
     ! MPI parallel version of the matrix-vector product :math:`\vec{w}=H\times\vec{v}` used in P-Arpack/P-Lanczos algorithm for :f:var:`ed_total_ud` = :code:`True`. 
@@ -1101,7 +1061,6 @@ contains
        enddo
     end if
   end subroutine spMatVec_mpi_normal_orbs
-#endif
 
 
 

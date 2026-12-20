@@ -218,9 +218,7 @@ contains
        if(allocated(v_state))deallocate(v_state)
        !
     enddo
-#ifdef _MPI
     if(MpiStatus)call Bcast_MPI(MpiComm,impurity_density_matrix)
-#endif
     !Useful prints to test:
     if(MPIMASTER .and. ed_verbose>2)then
        if(Norb==1)then

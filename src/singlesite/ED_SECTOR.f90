@@ -7,10 +7,8 @@ MODULE ED_SECTOR
   USE ED_AUX_FUNX
   USE SF_TIMER
   USE SF_IOTOOLS, only:free_unit,reg,file_length
-#ifdef _MPI
   USE MPI
   USE SF_MPI
-#endif
   implicit none
   private
 

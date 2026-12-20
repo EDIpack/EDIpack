@@ -259,11 +259,6 @@ MODULE ED_INPUT_VARS
   ! Explicit electronic products work in serial and MPI. Serial auto
   ! and the original NORMAL Up/Dw paths follow ED_SPARSE_H.
   character(len=16)    :: ed_hxv_method="auto"
-  character(len=16)    :: ed_mpi_cut="balanced" ! electronic block cut
-  !Flag to set the block entanglement cut mode
-  ! * :code:`balanced` : cut is set at a position separating N_L=imp+bath1 and N_R=bath2 so that N_L ~ N_R
-  ! * :code:`imp_bath` : cut separates impurity and bath
-  ! :Default ed_mode:`balanced`
   !
   logical              :: ed_sparse_H        !
   !Flag to select  storage of the Fock space Hamiltonian as a sparse matrix
@@ -562,10 +557,8 @@ contains
   subroutine ed_read_input(INPUTunit)
     !
     !This functions reads the input file provided by :code:`INPUTunit` and sets the global variables accordingly
-#ifdef _MPI
     USE MPI
     USE SF_MPI
-#endif
     character(len=*) :: INPUTunit
     logical          :: master=.true.,bool
     integer          :: i,iorb,rank=0
@@ -573,12 +566,10 @@ contains
 #ifdef _DEBUG
     if(ed_verbose>2)write(Logfile,"(A,A)")"DEBUG ed_read_input: read input from",trim(INPUTunit)
 #endif
-#ifdef _MPI    
     if(check_MPI())then
        master=get_Master_MPI()
        rank  =get_Rank_MPI()
     endif
-#endif
     !
     !
     !
@@ -665,7 +656,6 @@ contains
     call parse_input_variable(ed_sectors_shift,"ED_SECTORS_SHIFT",INPUTunit,1,comment="shift to ed_sectors")
     call parse_input_variable(ed_hxv_method,"ED_HXV_METHOD",INPUTunit,default="auto",&
          comment="Electronic product in eligible sectors (auto, direct, stored, factorized)")
-    call parse_input_variable(ed_mpi_cut,"ED_MPI_CUT",INPUTunit,default="balanced",comment="Electronic block bipartition: imp_bath or balanced")
     call parse_input_variable(ed_sparse_H,"ED_SPARSE_H",INPUTunit,default=.true.,comment="flag to select  storage of sparse matrix H (mem--, cpu++) if TRUE, or direct on-the-fly H*v product (mem++, cpu--) if FALSE ")
     !
     !
@@ -788,10 +778,6 @@ contains
     case default
        error stop "ed_read_input: invalid ED_HXV_METHOD"
     end select
-    ed_mpi_cut = to_lower(trim(ed_mpi_cut))
-    if(ed_mpi_cut/="imp_bath".and.ed_mpi_cut/="balanced")&
-         error stop "ed_read_input: invalid ED_MPI_CUT"
-
     select case (to_lower(trim(lanc_method)))
       case("arpack","lanczos")
       case default ; STOP "ed_read_input: lanc_method "//trim(lanc_method)//" not valid"
@@ -846,7 +832,6 @@ contains
        close(unit_gph)
     end if
 
-#ifdef _MPI
     if(check_MPI())then
        if(.not.master)then
           LOGfile=1000-rank
@@ -856,7 +841,6 @@ contains
           enddo
        endif
     endif
-#endif
     !
     !
     !

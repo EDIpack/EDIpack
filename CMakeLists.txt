@@ -26,12 +26,11 @@ SET(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 INCLUDE(${CMAKE_MODULE_PATH}/ColorsMsg.cmake)
 
 # Set some options the user may choose
-OPTION(USE_MPI "Set MPI pre-compilation flag" ON)
-if(USE_MPI)
-  message(STATUS "USE_MPI is ON")
-else()
-  message(STATUS "USE_MPI is OFF")
+if(DEFINED USE_MPI AND NOT USE_MPI)
+  message(FATAL_ERROR "EDIpack requires MPI. USE_MPI=OFF is unsupported.")
 endif()
+unset(USE_MPI CACHE)
+message(STATUS "MPI support is mandatory")
 
 OPTION(WITH_INEQ "Includes Support for inequivalent impurities" ON)
 if(WITH_INEQ)
@@ -62,7 +61,7 @@ else()
 endif()
 
 ############################################################
-# Look for MPI if needed
+# Require the Fortran MPI bindings
 ############################################################
 INCLUDE(${CMAKE_MODULE_PATH}/MpiConfig.cmake)
 
@@ -85,6 +84,19 @@ Can not find SciFortran in this system. Check SciFor installation. Try adding th
 $ export PKG_CONFIG_PATH=<path_to_scifor_dir>/etc:$PKG_CONFIG_PATH")
 ENDIF()
 INCLUDE_DIRECTORIES(BEFORE ${SCIFOR_INCLUDE_DIRS})
+include(CheckFortranSourceCompiles)
+include(CMakePushCheckState)
+cmake_push_check_state(RESET)
+set(CMAKE_REQUIRED_INCLUDES ${SCIFOR_INCLUDE_DIRS})
+unset(ED_HAS_SF_MPI CACHE)
+check_fortran_source_compiles("
+      program probe
+      use sf_mpi, only: Bcast_MPI, AllReduce_MPI
+      end program probe" ED_HAS_SF_MPI)
+cmake_pop_check_state()
+if(NOT ED_HAS_SF_MPI)
+  message(FATAL_ERROR "EDIpack requires SciFortran built with MPI support. Check PKG_CONFIG_PATH and compiler compatibility.")
+endif()
 
 
 ############################################################

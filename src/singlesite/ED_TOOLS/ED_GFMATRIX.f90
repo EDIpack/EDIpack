@@ -11,10 +11,8 @@ MODULE ED_GFMATRIX
   USE SF_IOTOOLS, only:free_unit,reg,str
   USE ED_SPARSE_MATRIX
   USE ED_INPUT_VARS, only:ed_verbose,logfile
-#ifdef _MPI
   USE MPI
   USE SF_MPI
-#endif
   implicit none
   private
 

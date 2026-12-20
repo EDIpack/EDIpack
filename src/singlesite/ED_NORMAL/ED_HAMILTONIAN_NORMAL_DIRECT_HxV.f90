@@ -3,9 +3,7 @@ MODULE ED_HAMILTONIAN_NORMAL_DIRECT_HxV
   !Constructs and applies on-the-fly each term of the sector Hamiltonian to the input
   !vector :math:`\vec{w} = H\times \vec{v}` in a Arpack/Lanczos framework.
   USE ED_HAMILTONIAN_NORMAL_COMMON
-#ifdef _MPI
   USE ED_MPI, only: vector_transpose_MPI,collect_fock_MPI
-#endif
   implicit none
   private
 
@@ -13,10 +11,8 @@ MODULE ED_HAMILTONIAN_NORMAL_DIRECT_HxV
   !>Sparse Mat-Vec direct on-the-fly product 
   public  :: directMatVec_normal_main
   public  :: directMatVec_normal_orbs
-#ifdef _MPI
   public  :: directMatVec_MPI_normal_main
   public  :: directMatVec_MPI_normal_orbs
-#endif
 
 
 
@@ -236,7 +232,6 @@ contains
 
 
 
-#ifdef _MPI
   subroutine directMatVec_MPI_normal_main(Nloc,vin,Hv)
     !
     ! MPI parallel version of the direct, on-the-fly matrix-vector product :math:`\vec{w}=H\times\vec{v}` used in P-Arpack/P-Lanczos algorithm for :f:var:`ed_total_ud` = :code:`True` 
@@ -515,7 +510,6 @@ contains
     deallocate(diag_hybr,bath_diag)
     return
   end subroutine directMatVec_MPI_normal_Orbs
-#endif
 
 
 END MODULE ED_HAMILTONIAN_NORMAL_DIRECT_HXV

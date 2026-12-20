@@ -7,7 +7,7 @@ DIREXE=.
 # LIBRARIES TO BE INCLUDED
 LIB_ED=edipack_cbindings
 
-FLAG = -O2 -D_MPI
+FLAG = -O2
 
 #NO NEED TO CHANGE DOWN HERE, only expert mode.
 #########################################################################

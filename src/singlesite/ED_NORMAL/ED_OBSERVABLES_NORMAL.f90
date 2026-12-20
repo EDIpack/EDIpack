@@ -466,7 +466,6 @@ contains
     ed_X2_ph = X2_ph
     !
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,ed_dens_up)
        call Bcast_MPI(MpiComm,ed_dens_dw)
@@ -478,7 +477,6 @@ contains
        if(allocated(single_particle_density_matrix))call Bcast_MPI(MpiComm,single_particle_density_matrix)
        if(allocated(full_denmat))call Bcast_MPI(MpiComm,full_denmat)
     endif
-#endif
     !
     if(MPIMASTER)then
        call write_observables()
@@ -927,7 +925,6 @@ contains
 #ifdef _DEBUG
     write(Logfile,"(A)")""
 #endif
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,ed_Epot)
        call Bcast_MPI(MpiComm,ed_Eknot)
@@ -939,7 +936,6 @@ contains
        call Bcast_MPI(MpiComm,ed_Eeph)
        call Bcast_MPI(MpiComm,ed_Eph)
     endif
-#endif
     !
     ed_Eint = ed_Epot !without Hartree. This variable was previously unassigned
     ed_Epot = ed_Epot + ed_Ehartree

@@ -21,6 +21,10 @@ and ii) a shared dynamical library `edipack_cbindings.so` implementing the Fortr
 
 A standard installation from source is available through `CMake`, via the standard out-of-source method. 
 
+EDIpack requires a SciFortran installation compiled with MPI support and
+uses the MPI Fortran compiler for every build.  Serial execution is
+selected at runtime by the MPI communicator state.
+
 An alternative approach is provided via `Anaconda`. 
 
 Detailed information can be found at [edipack.github.io/EDIpack/installation](https://edipack.github.io/EDIpack/installation.html)

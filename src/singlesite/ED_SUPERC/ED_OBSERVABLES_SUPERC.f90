@@ -360,13 +360,11 @@ contains
     !        if(ed_verbose>3)write(Logfile,"(A)")&
     !             "DEBUG observables_normal: get contribution from state:"//str(istate)
     ! #endif
-    ! #ifdef _MPI
     !        if(MpiStatus)then
     !           call es_return_dvector(MpiComm,state_list,istate,state_dvec) 
     !        else
     !           call es_return_dvector(state_list,istate,state_dvec) 
     !        endif
-    ! #else
     !        call es_return_dvector(state_list,istate,state_dvec) 
     ! #endif
     !        !
@@ -464,7 +462,6 @@ contains
     !
     ed_imp_info = [s2tot,egs]
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,ed_dens_up)
        call Bcast_MPI(MpiComm,ed_dens_dw)
@@ -476,7 +473,6 @@ contains
        call Bcast_MPI(MpiComm,ed_imp_info)
        if(allocated(full_denmat))call Bcast_MPI(MpiComm,full_denmat)
     endif
-#endif
     !
     if(MPIMASTER)then
        call write_observables()
@@ -865,7 +861,6 @@ contains
     write(Logfile,"(A)")""
 #endif
     !
-#ifdef _MPI
     if(MpiStatus)then
        call Bcast_MPI(MpiComm,ed_Epot)
        call Bcast_MPI(MpiComm,ed_Eknot)
@@ -877,7 +872,6 @@ contains
        call Bcast_MPI(MpiComm,ed_Eeph)
        call Bcast_MPI(MpiComm,ed_Eph)
     endif
-#endif
     !
     ed_Eint = ed_Epot
     ed_Epot = ed_Epot + ed_Ehartree

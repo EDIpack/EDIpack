@@ -5,11 +5,9 @@ MODULE ED_FACTORIZED_HxV
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr
   USE ED_BLOCKS,        only: block
   USE ED_OPERATORS,     only: HL=>Hleft,HR=>Hright,A,B,Target,Nterms
-#ifdef _MPI
   USE ED_BLOCKS,        only: check_block_MPI,mpiDimLeft,mpiDimRight,mpiOffset,mpiVecDim,mpiDim,mpiDimT,mpiNactive,mpiBlockComm
   USE ED_VARS_GLOBAL,   only: mpiBlockParent
   USE ED_MPI,           only: reserve_transpose_MPI,vector_transpose_MPI
-#endif
   implicit none
   private
   !
@@ -17,11 +15,9 @@ MODULE ED_FACTORIZED_HxV
   integer                :: sector_size=0
   real(8),allocatable    :: work_d(:)
   complex(8),allocatable :: work_c(:)
-#ifdef _MPI
   real(8),allocatable    :: scratch_d(:,:)
   complex(8),allocatable :: scratch_c(:,:)
   integer                :: mpi_blocks=0
-#endif
   !
   !
   interface apply_factorized_HxV
@@ -39,7 +35,6 @@ MODULE ED_FACTORIZED_HxV
      module procedure :: apply_AxB_direct_c
   end interface
   !
-#ifdef _MPI
   interface apply_factorized_HxV_MPI
      module procedure apply_factorized_HxV_MPI_d,apply_factorized_HxV_MPI_c
   end interface
@@ -51,7 +46,6 @@ MODULE ED_FACTORIZED_HxV
   interface apply_AxB_MPI_direct
      module procedure apply_AxB_MPI_d,apply_AxB_MPI_c
   end interface
-#endif
 
 
 
@@ -68,7 +62,6 @@ MODULE ED_FACTORIZED_HxV
   public :: apply_local_direct
   ! Accumulate Aop V transpose(Bop), i.e. (Bop x Aop) vec(V).
   public :: apply_AxB_direct
-#ifdef _MPI
   ! Initialize after init_blocks_MPI and operator construction on each rank.
   public :: init_factorized_HxV_MPI
   public :: delete_factorized_HxV_MPI
@@ -77,7 +70,6 @@ MODULE ED_FACTORIZED_HxV
   public :: spMatVec_factorized_MPI_c
   public :: apply_local_MPI_direct
   public :: apply_AxB_MPI_direct
-#endif
 
 
 
@@ -93,9 +85,7 @@ contains
     !
     if(.not.op%status)error stop "check_factor: uninitialized operator"
     if(min(op%Nrow,op%Ncol)<1)error stop "check_factor: invalid dimensions"
-#ifdef _MPI
     if(op%mpi)error stop "check_factor: distributed operator"
-#endif
     do i=1,op%Nrow
        if(op%row(i)%size==0)cycle
        if(is_complex)then
@@ -489,7 +479,6 @@ contains
 
 
 
-#ifdef _MPI
   subroutine init_factorized_HxV_MPI(blocks,is_complex)
     type(block),intent(in) :: blocks(:)
     logical,intent(in)     :: is_complex
@@ -582,7 +571,6 @@ contains
 #undef LOCAL_PROC
 #undef TENSOR_PROC
 #undef KERNEL_PROC
-#endif
 
 
 

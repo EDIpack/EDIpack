@@ -2,7 +2,6 @@ MODULE ED_SPARSE_MAP
   !:synopsis: Routines and types for bath-impurity sparse maps
   USE SF_IOTOOLS, only: str,free_unit
   USE ED_INPUT_VARS
-!#ifdef _MPI
 !  USE SF_MPI   >>> TODO: write the MPI version
 !  USE MPI                of each function! <<<
 !#endif

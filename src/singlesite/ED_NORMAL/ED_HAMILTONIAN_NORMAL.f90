@@ -9,9 +9,7 @@ MODULE ED_HAMILTONIAN_NORMAL
   USE ED_MPI_NORMAL
   USE ED_HAMILTONIAN_NORMAL_FACTORIZED_HxV
   USE ED_BLOCKS, only: block,build_block_permutation,fock_to_blocks
-#ifdef _MPI
   USE ED_BLOCKS, only: scatter_fock_MPI
-#endif
   implicit none
   private
 
@@ -38,9 +36,7 @@ MODULE ED_HAMILTONIAN_NORMAL
   integer,allocatable,protected,public :: normal_permutation(:)
   type(block),allocatable :: serial_blocks(:)
   integer :: method
-#ifdef _MPI
   public :: normal_comm
-#endif
 
 contains
 
@@ -81,9 +77,7 @@ contains
     !
     ! Build the Hamiltonian and select the product on active ranks.
     nullify(spHtimesV_p)
-#ifdef _MPI
     if(MpiStatus.and.normal_comm==MPI_COMM_NULL)return
-#endif
     select case(method)
     case(HXV_DENSE)
        if(ed_total_ud)then
@@ -94,15 +88,11 @@ contains
     case(HXV_STORED)
        if(ed_total_ud)then
           spHtimesV_p => spMatVec_normal_main
-#ifdef _MPI
           if(MpiStatus)spHtimesV_p => spMatVec_MPI_normal_main
-#endif
           call ed_buildh_normal_main()
        else
           spHtimesV_p => spMatVec_normal_orbs
-#ifdef _MPI
           if(MpiStatus)spHtimesV_p => spMatVec_MPI_normal_orbs
-#endif
           call ed_buildh_normal_orbs()
        endif
     case(HXV_DIRECT)
@@ -111,28 +101,20 @@ contains
 #endif
        if(ed_total_ud)then
           spHtimesV_p => directMatVec_normal_main
-#ifdef _MPI
           if(MpiStatus)spHtimesV_p => directMatVec_MPI_normal_main
-#endif
        else
           spHtimesV_p => directMatVec_normal_orbs
-#ifdef _MPI
           if(MpiStatus)spHtimesV_p => directMatVec_MPI_normal_orbs
-#endif
        endif
     case(HXV_FACTORIZED)
-#ifdef _MPI
        if(MpiStatus)then
           call build_normal_factors_MPI(blocks,nl,nr)
           spHtimesV_p => factorizedMatVec_MPI_normal_main
        else
-#endif
           call ed_buildH_factorized_normal(isector,serial_blocks,nleft,nright)
           call build_block_permutation(Hsector,serial_blocks,nleft,nright,normal_permutation)
           spHtimesV_p => factorizedMatVec_normal_main
-#ifdef _MPI
        endif
-#endif
     case default
        error stop "build_Hv_sector_normal: invalid method"
     end select
@@ -148,19 +130,13 @@ contains
     nullify(spHtimesV_p)
     select case(method)
     case(HXV_STORED,HXV_DENSE)
-#ifdef _MPI
        if(.not.MpiStatus.or.normal_comm/=MPI_COMM_NULL)call delete_normal_matrices()
-#else
-       call delete_normal_matrices()
-#endif
     case(HXV_FACTORIZED)
        if(allocated(serial_blocks))then
           deallocate(normal_permutation)
           call ed_deleteH_factorized_normal(serial_blocks)
-#ifdef _MPI
        else
           if(normal_comm/=MPI_COMM_NULL)call delete_normal_factors_MPI()
-#endif
        endif
     end select
     call close_normal_MPI()
@@ -179,7 +155,6 @@ contains
     !
     nonloc_condition = allocated(coulomb_sundry)
     if(Norb>1)nonloc_condition = nonloc_condition.or.any(Jx_internal/=0d0).or.any(Jp_internal/=0d0)
-#ifdef _MPI
     if(MpiStatus)then
        call sp_delete_matrix(MpiComm,spH0d)
        if(DimPh>1)call sp_delete_matrix(MpiComm,spH0e_eph)
@@ -189,11 +164,6 @@ contains
        if(DimPh>1)call sp_delete_matrix(spH0e_eph)
        if(nonloc_condition)call sp_delete_matrix(spH0nd)
     endif
-#else
-    call sp_delete_matrix(spH0d)
-    if(DimPh>1)call sp_delete_matrix(spH0e_eph)
-    if(nonloc_condition)call sp_delete_matrix(spH0nd)
-#endif
     do iud=1,Ns_Ud
        call sp_delete_matrix(spH0ups(iud))
        call sp_delete_matrix(spH0dws(iud))
@@ -221,7 +191,6 @@ contains
     integer :: DimUps(Ns_Ud),DimUp
     integer :: DimDws(Ns_Ud),DimDw
     !
-#ifdef _MPI
     if(MpiFock%parent/=MPI_COMM_NULL)then
        if(Hsector%index/=isector)error stop "vecDim_Hv_sector_normal: wrong sector"
        vecDim = MpiFock%nlocal
@@ -233,11 +202,9 @@ contains
        if(normal_comm/=MPI_COMM_NULL)vecDim = mpiVecDim
        return
     endif
-#endif
     call get_DimUp(isector,DimUps) ; DimUp = product(DimUps)
     call get_DimDw(isector,DimDws) ; DimDw = product(DimDws)
     !
-#ifdef _MPI
     if(MpiStatus)then
        !Dw split:
        mpiQdw = DimDw/MpiSize
@@ -245,9 +212,6 @@ contains
     else
        mpiQdw = DimDw
     endif
-#else
-    mpiQdw = DimDw
-#endif
     !
     vecDim=DimUp*mpiQdw*DimPh
     !
@@ -287,9 +251,7 @@ contains
        norm2=dot_product(vvinit,vvinit)
        if(norm2>0d0)vvinit=vvinit/sqrt(norm2)
     endif
-#ifdef _MPI
     if(MpiStatus)call bcast_MPI(MpiComm,norm2)
-#endif
     call build_Hv_sector_normal(isector,layout=layout)
     allocate(alanc(Hsector%Nlanc),blanc(Hsector%Nlanc))
     alanc = 0d0
@@ -299,7 +261,6 @@ contains
           allocate(vvloc(size(normal_permutation)))
           call fock_to_blocks(normal_permutation,vvinit,vvloc)
           call sp_lanc_tridiag(spHtimesV_p,vvloc,alanc,blanc)
-#ifdef _MPI
        ! Convert from Fock order only on the active communicator.
        else if(MpiFock%parent/=MPI_COMM_NULL)then
           if(normal_comm/=MPI_COMM_NULL)then
@@ -336,7 +297,6 @@ contains
           allocate(vvloc(vecDim))
           call scatter_vector_MPI(MpiComm,vvinit,vvloc)
           call sp_lanc_tridiag(MpiComm,spHtimesV_p,vvloc,alanc,blanc)
-#endif
        else
           call sp_lanc_tridiag(spHtimesV_p,vvinit,alanc,blanc)
        endif

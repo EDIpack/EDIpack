@@ -10,7 +10,6 @@ MODULE EDIPACK
        ed_hw_bath         , &
        ed_input_file      , &
        ed_mode            , &
-       ed_mpi_cut         , &
        ed_read_umatrix    , &
        ed_sparse_H        , &
        ed_use_kanamori    , &
