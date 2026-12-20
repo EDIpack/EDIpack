@@ -16,4 +16,6 @@ notes
 src/ED_VERSION.f90
 src/singlesite/ED_VERSION.f90
 test/bin
+test/compare_superc.py
+test/src/compare_superc.f90
 test/src/KRYLOV_SOURCE

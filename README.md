@@ -37,35 +37,19 @@ All the informations about the structure of the library and its use can be found
 ### Use
 In [Quickstart](https://edipack.github.io/EDIpack/quickstart/02_dmft.html) we illustrate the use and the capabilities of EDIpack as a solver for Dynamical Mean-Field Theory calculation. 
 
-#### Phonon support (`Nph > 0`)
 
-- FACTORIZED keeps all phonon levels of each electronic column on
-  the same rank. Only the electronic product communicates.
-- NORMAL T and F denote `ed_total_ud=T` and `ed_total_ud=F`.
-  NORMAL F conserves each orbital's spin populations, requires
-  diagonal `g_ph` and maps explicit FACTORIZED requests to STORED.
-
+#### Checks:
 | Sector   | Execution | DIRECT      | STORED      | FACTORIZED  | Dense  |
 |----------|-----------|-------------|-------------|-------------|--------|
-| NORMAL T | Serial    | OK          | OK          | OK          | OK     |
-| NORMAL T | MPI       | Distributed | Distributed | Distributed | Master |
+| NORMAL   | Serial    | OK          | OK          | OK          | OK     |
+| NORMAL   | MPI       | Distributed | Distributed | Distributed | Master |
 | SUPERC   | Serial    | OK          | OK          | OK          | OK     |
 | SUPERC   | MPI       | Master      | Master      | Distributed | Master |
 | NONSU2   | Serial    | OK          | OK          | OK          | OK     |
 | NONSU2   | MPI       | Master      | Master      | Distributed | Master |
-| NORMAL F | Serial    | OK          | OK          | Uses STORED | OK     |
-| NORMAL F | MPI       | Distributed | Distributed | Uses STORED | Master |
+| NORMAL (orb) | Serial    | OK          | OK          |  - | OK     |
+| NORMAL (orb) | MPI       | Distributed | Distributed | -  | Master |
 
-MPI entries describe the Hamiltonian-vector product or, for dense
-solves, the diagonalization. **Master** means rank zero performs
-that operation. Green's functions still use iterative products.
-
-Serial runs without `MPI_Init` and two-rank MPI runs agreed within
-an absolute tolerance of `1e-10` in the reference cases. Checks
-covered ground-state energies, densities, double occupancies and
-electronic and phonon Green's functions on the Matsubara axis,
-including anomalous components in SUPERC. The checks excluded
-complex NORMAL builds, `Eeph` and `coulomb_sundry`.
 
 ### Reference
 A full overview of EDIpack can be found in the related publication which can be found at [SciPostPhysCodeb.58](https://scipost.org/10.21468/SciPostPhysCodeb.58). The paper source is also available at [EDIpack/EDIpackManuscript](https://github.com/EDIpack/EDIpackManuscript).  
