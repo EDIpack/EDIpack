@@ -294,10 +294,17 @@ contains
              call bcast_MPI(MpiComm,blanc)
           endif
        else if(MpiStatus)then
-          vecDim = vecDim_Hv_sector_normal(isector)
-          allocate(vvloc(vecDim))
-          call scatter_vector_MPI(MpiComm,vvinit,vvloc)
-          call sp_lanc_tridiag(MpiComm,spHtimesV_p,vvloc,alanc,blanc)
+          ! Only owners of down columns enter the Up/Dw collectives.
+          if(normal_comm/=MPI_COMM_NULL)then
+             vecDim = vecDim_Hv_sector_normal(isector)
+             allocate(vvloc(vecDim))
+             call scatter_vector_MPI(normal_comm,vvinit,vvloc)
+             call sp_lanc_tridiag(normal_comm,spHtimesV_p,vvloc,alanc,blanc)
+          endif
+          if(.not.mpiAllThreads)then
+             call bcast_MPI(MpiComm_Global,alanc)
+             call bcast_MPI(MpiComm_Global,blanc)
+          endif
        else
           call sp_lanc_tridiag(spHtimesV_p,vvinit,alanc,blanc)
        endif

@@ -390,7 +390,7 @@ contains
 #ifdef _DEBUG
        if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_orbs NORMAL: stored/Orbs/H_ph"
 #endif
-       include "stored/Orbs/H_ph.f90"
+       include "stored/H_ph.f90"
        !
        !ELECTRON-PHONON TERMS
 #ifdef _DEBUG
@@ -427,8 +427,8 @@ contains
              do jj=1,spH0dws(iud)%row(idw)%Size
                 Jndices = Indices ; Jndices(iud+Ns_Ud) = spH0dws(iud)%row(idw)%cols(jj)
                 call indices2state(Jndices,[DimUps,DimDws],j)
-#ifdef _CMPLX_NORMAL                
-                Hmat_tmp(i,j) = Hmat_tmp(i,j) + spH0dws(iud)%row(idw)%dvals(jj)
+#ifdef _CMPLX_NORMAL
+                Hmat_tmp(i,j) = Hmat_tmp(i,j) + spH0dws(iud)%row(idw)%cvals(jj)
 #else                
                 Hmat_tmp(i,j) = Hmat_tmp(i,j) + spH0dws(iud)%row(idw)%dvals(jj)
 #endif                

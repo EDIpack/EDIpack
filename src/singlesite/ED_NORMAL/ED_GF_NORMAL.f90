@@ -111,13 +111,13 @@ contains
           enddo
        enddo
        !
-       !> PHONONS
-       if(DimPh>1)then
-          call allocate_GFmatrix(impDmatrix,Nstate=state_list%size)
-          call lanc_build_gf_phonon_main()
-       endif
-       !
     end if
+    !
+    ! The displacement preserves every electronic sector.
+    if(DimPh>1)then
+       call allocate_GFmatrix(impDmatrix,Nstate=state_list%size)
+       call lanc_build_gf_phonon_main()
+    endif
     if(MPIMASTER)call stop_timer
     !
   end subroutine build_impG_normal

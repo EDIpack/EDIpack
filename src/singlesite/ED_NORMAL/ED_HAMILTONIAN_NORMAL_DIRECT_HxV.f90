@@ -216,7 +216,7 @@ contains
     !
     if(DimPh>1)then
        !PHONON
-       include "direct/Orbs/HxV_ph.f90"
+       include "direct/HxV_ph.f90"
        !ELECTRON-PHONON
        include "direct/Orbs/HxV_eph.f90"
     endif

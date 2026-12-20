@@ -47,6 +47,17 @@ contains
     method = HXV_DENSE
     if(dense)return
     method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
+    ! Orbital charges already separate the hopping matrices.
+    ! Map explicit FACTORIZED to STORED in serial and MPI.
+    if(.not.ed_total_ud)then
+       select case(ed_hxv_method)
+       case("factorized","stored")
+          method = HXV_STORED
+       case("direct")
+          method = HXV_DIRECT
+       end select
+       return
+    endif
     ! Explicit phonon products retain the electronic cut for all slices.
     if(Nph>0.and.ed_total_ud.and.ed_hxv_method=="factorized")then
        method = HXV_FACTORIZED

@@ -28,6 +28,7 @@ MODULE ED_SETUP
 contains
 
   subroutine ed_checks_global
+    integer :: iorb
     !
 #ifdef _DEBUG
     write(Logfile,"(A)")"DEBUG ed_checks_global: Checking input inconsistencies"
@@ -38,6 +39,12 @@ contains
     if(Norb>5 .and. ed_use_kanamori)stop "ED ERROR: Norb > 5 and ED_USE_KANAMORI=T are incompatible."
     !
     if(.not.ed_total_ud)then
+       if(ed_mode=="normal".and.Nph>0)then
+          do iorb=2,Norb
+             if(any(g_ph(:iorb-1,iorb)/=0d0))&
+                  error stop "ed_setup: orbital mixing in g_ph requires ed_total_ud=T"
+          enddo
+       endif
        if(bath_type=="hybrid")stop "ED ERROR: ed_total_ud=F can not be used with bath_type=hybrid"
        if(bath_type=="replica".or.bath_type=="general")print*,"ED WARNING: ed_total_ud=F with bath_type=replica/general requires some care with H_bath"
        !if(Norb>1.AND.(Jx/=0d0.OR.Jp/=0d0))stop "ED ERROR: ed_total_ud=F can not be used with Jx!=0 OR Jp!=0" !This has been moved to ED_PARSE_UMATRIX
