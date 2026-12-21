@@ -2,7 +2,7 @@ program operators_superc
   USE ED_INPUT_VARS,  only: ed_mode,Nph,Norb,Nbath
   USE ED_VARS_GLOBAL, only: Ns,getSz,getDim
   USE ED_SETUP,       only: get_superc_sector_dimension
-  USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_insert_element
+  USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_init_matrix,sp_insert_element,sp_hconjg_matrix
   USE ED_AUX_FUNX, only: get_cut
   USE ED_INPUT_VARS, only: bath_type
   USE ED_BLOCKS
@@ -46,7 +46,7 @@ program operators_superc
   print *, "sector/cut checks, direct pairs:",checks,pairs
 contains
   subroutine check_sector()
-    integer    :: q,k,io,it,step,n
+    integer    :: q,k,io,it,step,n,pass
     complex(8) :: val
     !
     n = size(blocks)
@@ -55,13 +55,14 @@ contains
     if(any(shape(Target)/=[Nterms,n]))error stop "target shape"
     if(any(A%status).or.any(B%status))error stop "premature allocation"
     if(nr==0.and.any(Target/=0))error stop "empty bath"
-    call init_local_operators(blocks)
     do q=1,n
        associate(bl=>blocks(q))
+         call sp_init_matrix(Hleft(q),bl%DimLeft)
+         call sp_init_matrix(Hright(q),bl%DimRight)
          call check_shape(Hleft(q),bl%DimLeft,bl%DimLeft)
          call check_shape(Hright(q),bl%DimRight,bl%DimRight)
-         if(any((-1)**popcnt(bl%Left(1)%map)/=get_block_parity(bl%Qleft)))error stop "left parity"
-         if(any((-1)**popcnt(bl%Right(1)%map)/=get_block_parity(bl%Qright)))error stop "right parity"
+         if(any((-1)**popcnt(bl%Left(1)%map)/=(-1)**modulo(bl%Qleft(1),2)))error stop "left parity"
+         if(any((-1)**popcnt(bl%Right(1)%map)/=(-1)**modulo(bl%Qright(1),2)))error stop "right parity"
        end associate
        ! SUPERC blocks are ordered by consecutive Sz, independently of io.
        do it=1,Nterms
@@ -74,17 +75,21 @@ contains
           if(Target(it+Nso,k)/=q)error stop "reverse target"
           ! Leave some symmetry-allowed channels inactive.
           if(mod(q+it,3)==0)cycle
-          call init_operator_pair(blocks,it,q)
+          call sp_init_matrix(A(it,q),blocks(k)%DimLeft,blocks(q)%DimLeft)
+          call sp_init_matrix(B(it,q),blocks(k)%DimRight,blocks(q)%DimRight)
           call check_shape(A(it,q),blocks(k)%DimLeft,blocks(q)%DimLeft)
           call check_shape(B(it,q),blocks(k)%DimRight,blocks(q)%DimRight)
           val = cmplx(q,it,8)
           call sp_insert_element(A(it,q),val,blocks(k)%DimLeft,1)
           call sp_insert_element(B(it,q),-val,blocks(k)%DimRight,1)
+          ! Rebuild each adjoint to exercise replacement of existing rows.
+          do pass=1,2
+             call sp_hconjg_matrix(A(it,q),A(it+Nso,k))
+             call sp_hconjg_matrix(B(it,q),B(it+Nso,k))
+          enddo
           pairs = pairs+1
        enddo
     enddo
-    call build_operator_adjoints()
-    call build_operator_adjoints()
     do q=1,n
        do io=1,Nso
           k = Target(io,q)

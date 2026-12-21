@@ -2,7 +2,7 @@ program test_setup_bath_superc
   USE ED_INPUT_VARS, only: ed_mode,bath_type,Norb,Nspin,Nbath
   USE ED_VARS_GLOBAL, only: dmft_bath,Nnambu
   USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
-  USE ED_OPERATORS_SUPERC, only: setup_bath_superc
+  USE ED_HAMILTONIAN_SUPERC_COMMON, only: setup_bath_superc
   implicit none
   character(8),parameter :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
   character(8)           :: invalid

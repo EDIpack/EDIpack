@@ -2,8 +2,6 @@
 MODULE ED_HAMILTONIAN_SUPERC_STORED_HxV
   !:synopsis: Routines for sparse matrix-vector product, :code:`SUPERC` case
   USE ED_HAMILTONIAN_SUPERC_COMMON
-  USE ED_OPERATORS_SUPERC, only: add_impurity_superc,setup_bath_superc,add_bath_superc,&
-                                setup_hybridization_superc,add_hybridization_superc
   implicit none
   private
 

@@ -4,6 +4,7 @@ program factorized_mpi_kernels
        scatter_blocks_MPI,gather_blocks_MPI
   USE ED_FACTORIZED_HxV
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_init_matrix,sp_insert_element,sp_delete_matrix
+  USE ED_SPARSE_MATRIX, only: sp_hconjg_matrix
   implicit none
   type(block) :: blocks(2)
   integer     :: rank,np,ierr,l,r,m,n,mode
@@ -30,9 +31,9 @@ program factorized_mpi_kernels
   call MPI_Finalize(ierr)
 contains
   subroutine check_real_sector()
-    USE ED_OPERATORS, only: init_operators,init_local_operators,init_operator_pair,&
-         build_operator_adjoints,delete_operators,Hleft,Hright,A,B
+    USE ED_OPERATORS, only: init_operators,delete_operators,Hleft,Hright,A,B,Nso
     real(8)     :: v(4),w(4),expected(4)
+    integer     :: q
     real(8),allocatable :: local(:),result(:)
     integer             :: ng
     !
@@ -45,15 +46,22 @@ contains
     blocks%DimRight = [1,2]
     blocks%Offset = [0,2]
     call init_operators(blocks,1,"normal")
-    call init_local_operators(blocks)
+    do q=1,size(blocks)
+       call sp_init_matrix(Hleft(q),blocks(q)%DimLeft)
+       call sp_init_matrix(Hright(q),blocks(q)%DimRight)
+    enddo
     call sp_insert_element(Hright(1),2d0,1,1)
     call sp_insert_element(Hleft(2),5d0,1,1)
-    call init_operator_pair(blocks,1,1)
+    !
+    ! The Up transition maps block 1 to block 2.
+    call sp_init_matrix(A(1,1),blocks(2)%DimLeft,blocks(1)%DimLeft)
+    call sp_init_matrix(B(1,1),blocks(2)%DimRight,blocks(1)%DimRight)
     call sp_insert_element(A(1,1),1d0,1,1)
     call sp_insert_element(A(1,1),2d0,1,2)
     call sp_insert_element(B(1,1),3d0,1,1)
     call sp_insert_element(B(1,1),4d0,2,1)
-    call build_operator_adjoints()
+    call sp_hconjg_matrix(A(1,1),A(1+Nso,2))
+    call sp_hconjg_matrix(B(1,1),B(1+Nso,2))
     !
     ng = merge(4,0,rank==0)
     v = [1d0,2d0,3d0,4d0]

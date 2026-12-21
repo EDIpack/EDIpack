@@ -9,7 +9,7 @@ program factorized_superc
   USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
   USE ED_VARS_GLOBAL, only: getBathStride,spHtimesV_cc
   USE MPI
-  USE ED_INPUT_VARS, only: lanc_ngfiter
+  USE ED_INPUT_VARS, only: lanc_ngfiter,ed_hxv
   USE ED_VARS_GLOBAL, only: MpiComm,MpiComm_Global,MpiRank,MpiSize,MpiMaster
   USE ED_HAMILTONIAN_SUPERC, only: build_Hv_sector_superc,delete_Hv_sector_superc,&
        vecDim_Hv_sector_superc,superc_comm,tridiag_Hv_sector_superc
@@ -18,9 +18,9 @@ program factorized_superc
   USE ED_FACTORIZED_HxV
   USE ED_AUX_FUNX, only: get_cut
   USE ED_BLOCKS
-  USE ED_OPERATORS, only: Hleft,Hright,init_operators,delete_operators,&
+  USE ED_OPERATORS, only: Hleft,Hright,&
        factorL=>A,factorR=>B,Target,Nterms
-  USE ED_OPERATORS_SUPERC
+  USE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV, only: ed_buildH_factorized_superc,ed_deleteH_factorized_superc
   implicit none
   character(8),parameter  :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
   character(8),parameter :: cuts(1)=[character(8)::"balanced"]
@@ -40,6 +40,7 @@ program factorized_superc
   lanc_ngfiter = 5
   mpi_errors = 0
   ed_mode = "superc"
+  ed_hxv = "factorized"
   Nph = 0
   DimPh = 1
   Norb = 2
@@ -104,8 +105,7 @@ program factorized_superc
            a = isector
            call ed_buildH_superc_main(a)
            do ic=1,size(cuts)
-              call get_cut(nl,nr)
-              call check_rows(.true.)
+              call check_rows()
               checks = checks+1
            enddo
            call check_direct()
@@ -114,11 +114,11 @@ program factorized_superc
            if(fixture==0)then
               do ic=1,size(cuts)
                  call get_cut(nl,nr)
-                 ! Limit only the global reference to internal links.
+                 ! Suppress crossing links in both Hamiltonians.
                  call set_links(nl)
                  call ed_buildH_superc_main(a)
+                 call check_rows()
                  call set_links(Ns)
-                 call check_rows(.false.)
                  call sp_delete_matrix(spH0)
                  checks = checks+1
               enddo
@@ -128,8 +128,7 @@ program factorized_superc
            call set_links(Ns)
            call ed_buildH_superc_main(a)
            do ic=1,size(cuts)
-              call get_cut(nl,nr)
-              call check_rows(.true.)
+              call check_rows()
               checks = checks+1
            enddo
            call check_direct()
@@ -293,16 +292,12 @@ contains
     endif
   end subroutine prepare_bath
 
-  subroutine check_rows(cross)
-    logical,intent(in) :: cross
+  subroutine check_rows()
     integer    :: lookup(0:2**Nlevels-1),perm(n),phase(n),touched(3*n+4*Norb*Nbath)
     integer    :: i,j,l,r,k,u,d,m,f,g,h,nt,q,it,jl,jr
     complex(8) :: diff(n)
     !
-    call build_blocks(isector,nl,nr,blocks)
-    call init_operators(blocks,Norb,ed_mode)
-    call build_local_operators_superc(blocks,nl,nr)
-    if(cross)call build_hybridization_operators_superc(blocks,nl,nr)
+    call ed_buildH_factorized_superc(isector,blocks,nl,nr)
     lookup = 0
     lookup(Hsector%H(1)%map) = [(i,i=1,n)]
     perm = 0
@@ -389,8 +384,7 @@ contains
          enddo
        end associate
     enddo
-    call delete_operators()
-    call delete_blocks(blocks)
+    call ed_deleteH_factorized_superc(blocks)
   end subroutine check_rows
 
   subroutine check_product(perm,phase)
@@ -406,7 +400,6 @@ contains
     call init_factorized_HxV_MPI(blocks,is_complex=.true.)
     allocate(local(mpiVecDim),result(mpiVecDim),global(merge(n,0,rank==0)))
     ! P maps factored coefficients to global Fock order.
-    call init_factorized_HxV(blocks,is_complex=.true.)
     spHtimesV_cc => spMatVec_factorized_c
     errors = 0d0
     y = (3d0,-4d0)
@@ -464,7 +457,6 @@ contains
     call delete_factorized_HxV_MPI()
     call delete_blocks_MPI()
     nullify(spHtimesV_cc)
-    call delete_factorized_HxV()
   end subroutine check_product
 
   subroutine check_elements()

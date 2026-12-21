@@ -5,10 +5,9 @@ program bath_superc
   USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
   USE ED_SETUP, only: get_superc_sector_dimension
   USE ED_SPARSE_MATRIX, only: sparse_matrix_csr,sp_dump_matrix
-  USE ED_AUX_FUNX, only: get_cut
   USE ED_BLOCKS
   USE ED_OPERATORS
-  USE ED_OPERATORS_SUPERC
+  USE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV, only: ed_buildH_factorized_superc,ed_deleteH_factorized_superc
   implicit none
   character(8),parameter  :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
   character(8),parameter :: cuts(1)=[character(8)::"balanced"]
@@ -44,21 +43,17 @@ program bath_superc
         err = 0d0
         do Nbath=0,merge(4,3,bath_type=="hybrid")
            call prepare()
-           call get_cut(nl,nr)
            allocate(getSz(2*Ns+1),getDim(2*Ns+1))
            do s=1,2*Ns+1
               getSz(s) = s-Ns-1
               getDim(s) = get_superc_sector_dimension(getSz(s))
-              call build_blocks(s,nl,nr,blocks)
-              call init_operators(blocks,Norb,ed_mode)
-              call build_local_operators_superc(blocks,nl,nr)
+              call ed_buildH_factorized_superc(s,blocks,nl,nr)
               do k=1,size(blocks)
                  call check_side(Hleft(k),blocks(k)%Left(1)%map,nl,0)
                  call check_side(Hright(k),blocks(k)%Right(1)%map,nr,nl)
                  checks = checks+1
               enddo
-              call delete_operators()
-              call delete_blocks(blocks)
+              call ed_deleteH_factorized_superc(blocks)
            enddo
            deallocate(getSz,getDim,getBathStride)
            if(allocated(dmft_bath%e))deallocate(dmft_bath%e,dmft_bath%d,dmft_bath%v)

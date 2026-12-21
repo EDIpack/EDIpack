@@ -6,10 +6,9 @@ program impurity_superc
        impHloc,mfHloc,impHloc_anomalous,Uloc_internal,Ust_internal,Jh_internal,Jx_internal,Jp_internal
   USE ED_HAMILTONIAN_SUPERC_DIRECT_HxV, only: directMatVec_superc_main
   USE ED_HAMILTONIAN_SUPERC_STORED_HxV, only: ed_buildH_superc_main
-  USE ED_AUX_FUNX, only: get_cut
   USE ED_BLOCKS
-  USE ED_OPERATORS
-  USE ED_OPERATORS_SUPERC
+  USE ED_OPERATORS, only: Hleft,Hright
+  USE ED_HAMILTONIAN_SUPERC_FACTORIZED_HxV, only: ed_buildH_factorized_superc,ed_deleteH_factorized_superc
   implicit none
   character(8),parameter  :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
   character(8),parameter :: cuts(1)=[character(8)::"balanced"]
@@ -66,27 +65,18 @@ program impurity_superc
         err = 0d0
         do ib=1,size(baths)
            bath_type = baths(ib)
-           Nbath = 3
-           Ns = Norb+Norb*Nbath
-           if(bath_type=="hybrid")then
-              Nbath = 4
-              Ns = Norb+Nbath
-           endif
+           ! Retain spectator levels but switch off the physical bath.
+           Nbath = 0
+           Ns = Norb+merge(4,3*Norb,bath_type=="hybrid")
            Nlevels = 2*Ns
-           call get_cut(nl,nr)
            call dimensions()
            do isector=1,2*Ns+1
-              call build_blocks(isector,nl,nr,blocks)
-              call init_operators(blocks,Norb,ed_mode)
-              ! Isolate the impurity on spectator sites without a physical bath.
-              call init_local_operators(blocks)
+              call ed_buildH_factorized_superc(isector,blocks,nl,nr)
               do k=1,size(blocks)
-                 call add_impurity_superc(Hleft(k),blocks(k)%Left(1)%map,nl,1,blocks(k)%DimLeft)
                  call check_block(blocks(k)%Left(1)%map)
                  checks = checks+1
               enddo
-              call delete_operators()
-              call delete_blocks(blocks)
+              call ed_deleteH_factorized_superc(blocks)
            enddo
            deallocate(getSz,getDim)
         enddo

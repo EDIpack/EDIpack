@@ -8,13 +8,11 @@ program factorized_nonsu2
   USE ED_BATH_REPLICA, only: Hb,allocate_Hreplica,deallocate_Hreplica
   USE ED_VARS_GLOBAL, only: getBathStride
   USE ED_FACTORIZED_HxV
-  USE ED_AUX_FUNX, only: get_cut
   USE ED_BLOCKS
-  USE ED_OPERATORS, only: init_operators,delete_operators
-  USE ED_OPERATORS_NONSU2
+  USE ED_HAMILTONIAN_NONSU2_FACTORIZED_HxV, only: ed_buildH_factorized_nonsu2,ed_deleteH_factorized_nonsu2
   USE MPI
   USE ED_VARS_GLOBAL, only: MpiComm,MpiComm_Global,MpiSize,MpiRank,MpiMaster,spHtimesV_cc
-  USE ED_INPUT_VARS, only: lanc_ngfiter,ed_verbose
+  USE ED_INPUT_VARS, only: lanc_ngfiter,ed_verbose,ed_hxv
   USE ED_HAMILTONIAN_NONSU2, only: build_Hv_sector_nonsu2,delete_Hv_sector_nonsu2,&
        vecDim_Hv_sector_nonsu2,nonsu2_comm,tridiag_Hv_sector_nonsu2
   implicit none
@@ -41,6 +39,7 @@ program factorized_nonsu2
   lanc_ngfiter = 4
   ed_verbose = 0
   ed_mode = "nonsu2"
+  ed_hxv = "factorized"
   Nph = 0
   DimPh = 1
   Norb = 2
@@ -90,7 +89,6 @@ program factorized_nonsu2
         a = isector
         call ed_buildH_nonsu2_main(a)
         do ic=1,size(cuts)
-           call get_cut(nl,nr)
            call check_product()
            checks = checks+1
         enddo
@@ -116,12 +114,8 @@ contains
     integer             :: i,j
     !
     complex(8),allocatable :: local(:),result(:),global(:)
-    call build_blocks(isector,nl,nr,blocks)
+    call ed_buildH_factorized_nonsu2(isector,blocks,nl,nr)
     call build_block_permutation(Hsector,blocks,nl,nr,perm)
-    call init_operators(blocks,Norb,ed_mode)
-    call build_local_operators_nonsu2(blocks,nl,nr)
-    call build_hybridization_operators_nonsu2(blocks,nl,nr)
-    call init_factorized_HxV(blocks,is_complex=.true.)
     call init_blocks_MPI(blocks,MpiComm)
     call init_factorized_HxV_MPI(blocks,is_complex=.true.)
     allocate(local(mpiVecDim),result(mpiVecDim),global(merge(n,0,MpiMaster)))
@@ -150,9 +144,7 @@ contains
     enddo
     call delete_factorized_HxV_MPI()
     call delete_blocks_MPI()
-    call delete_factorized_HxV()
-    call delete_operators()
-    call delete_blocks(blocks)
+    call ed_deleteH_factorized_nonsu2(blocks)
     call check_sector(perm,v,w)
   end subroutine check_product
 

@@ -61,7 +61,9 @@ MODULE ED_BLOCKS
 
   ! Build replicated electronic blocks for sector isector.
   ! Nleft includes the impurity and Nleft+Nright must equal Ns.
-  ! Invalid cuts, charges or dimensions stop before using the maps.
+  ! Return blocks(:) in increasing left charge order (up fast
+  ! in NORMAL), with zero-based electronic offsets and local maps.
+  ! Invalid cuts, charges or inconsistent dimensions stop the build.
   public :: build_blocks
   ! Release all maps and blocks. Safe on an unallocated array.
   public :: delete_blocks
@@ -169,8 +171,8 @@ contains
   subroutine build_blocks_normal(isector,Nleft,Nright,Dim,blocks)
     integer,intent(in)                              :: isector,Nleft,Nright,Dim
     type(block),dimension(:),allocatable,intent(out) :: blocks
-    integer,dimension(2)                            :: Q,qmin,qmax
-    integer                                         :: up,dw,k,offset
+    integer,dimension(2)                            :: Q,qmin,qmax,dimsL,dimsR
+    integer                                         :: up,dw,k,offset,spin
     !
     ! Restrict each spin count to the capacity of both sides.
     call get_Nup(isector,Q(1:1))
@@ -190,35 +192,34 @@ contains
           b%Qleft  = [up,dw]
           b%Qright = Q-b%Qleft
           b%Offset = offset
-          call build_normal_side(Nleft,b%Qleft,b%Left,b%DimLeft)
-          call build_normal_side(Nright,b%Qright,b%Right,b%DimRight)
+          !
+          ! Each spin has one vacuum state on an empty side.
+          do spin=1,2
+            dimsL(spin) = binomial(Nleft,b%Qleft(spin))
+            dimsR(spin) = binomial(Nright,b%Qright(spin))
+          enddo
+          if(any(dimsL<1).or.any(dimsR<1))error stop "build_blocks_normal: invalid map dimensions"
+          if(dimsL(1)>huge(Dim)/dimsL(2).or.dimsR(1)>huge(Dim)/dimsR(2))&
+               error stop "build_blocks_normal: dimension overflow"
+          b%DimLeft  = product(dimsL)
+          b%DimRight = product(dimsR)
           if(b%DimLeft>(Dim-offset)/b%DimRight)error stop "build_blocks_normal: sector overflow"
           offset = offset+b%DimLeft*b%DimRight
+          !
+          ! Keep separate up and down maps on each side.
+          allocate(b%Left(2),b%Right(2))
+          call map_allocate(b%Left,dimsL)
+          call map_allocate(b%Right,dimsR)
+          do spin=1,2
+            call fill_number_map(Nleft,b%Qleft(spin),b%Left(spin)%map)
+            call fill_number_map(Nright,b%Qright(spin),b%Right(spin)%map)
+          enddo
         end associate
       enddo
     enddo
     if(offset/=Dim)error stop "build_blocks_normal: inconsistent sector dimension"
   end subroutine build_blocks_normal
   !
-  subroutine build_normal_side(nlevels,Q,maps,Dim)
-    integer,intent(in)                                   :: nlevels,Q(2)
-    type(sector_map),dimension(:),allocatable,intent(out) :: maps
-    integer,intent(out)                                  :: Dim
-    integer                                              :: dims(2),spin
-    !
-    ! An empty side has one vacuum state in each spin map.
-    dims = [binomial(nlevels,Q(1)),binomial(nlevels,Q(2))]
-    if(any(dims<1))error stop "build_normal_side: invalid map dimensions"
-    if(dims(1)>huge(Dim)/dims(2))error stop "build_normal_side: dimension overflow"
-    Dim = product(dims)
-    allocate(maps(2))
-    call map_allocate(maps,dims)
-    do spin=1,2
-      call fill_number_map(nlevels,Q(spin),maps(spin)%map)
-    enddo
-  end subroutine build_normal_side
-
-
   subroutine build_blocks_superc(Q,Nleft,Nright,Dim,blocks)
     integer,intent(in)                              :: Q,Nleft,Nright,Dim
     type(block),dimension(:),allocatable,intent(out) :: blocks
@@ -233,23 +234,25 @@ contains
     do k=1,size(blocks)
       ql = qmin+k-1
       qr = Q-ql
-      blocks(k)%Qleft    = [ql,0]
-      blocks(k)%Qright   = [qr,0]
-      blocks(k)%DimLeft  = binomial(2*Nleft,Nleft+ql)
-      blocks(k)%DimRight = binomial(2*Nright,Nright+qr)
-      blocks(k)%Offset   = offset
-      offset = offset + blocks(k)%DimLeft*blocks(k)%DimRight
+      associate(b=>blocks(k))
+        b%Qleft    = [ql,0]
+        b%Qright   = [qr,0]
+        b%DimLeft  = binomial(2*Nleft,Nleft+ql)
+        b%DimRight = binomial(2*Nright,Nright+qr)
+        b%Offset   = offset
+        if(min(b%DimLeft,b%DimRight)<1)error stop "build_blocks_superc: invalid map dimensions"
+        if(b%DimLeft>(Dim-offset)/b%DimRight)error stop "build_blocks_superc: sector overflow"
+        offset = offset+b%DimLeft*b%DimRight
+        !
+        ! Keep local bases only. No array of global product states.
+        allocate(b%Left(1),b%Right(1))
+        call map_allocate(b%Left,[b%DimLeft])
+        call map_allocate(b%Right,[b%DimRight])
+        call fill_superc_map(Nleft,ql,b%Left(1)%map)
+        call fill_superc_map(Nright,qr,b%Right(1)%map)
+      end associate
     enddo
     if(offset/=Dim)error stop "build_blocks_superc: inconsistent sector dimension"
-    !
-    ! Keep local bases only. No array of global product states.
-    do k=1,size(blocks)
-      allocate(blocks(k)%Left(1),blocks(k)%Right(1))
-      call map_allocate(blocks(k)%Left,[blocks(k)%DimLeft])
-      call map_allocate(blocks(k)%Right,[blocks(k)%DimRight])
-      call fill_superc_map(Nleft,blocks(k)%Qleft(1),blocks(k)%Left(1)%map)
-      call fill_superc_map(Nright,blocks(k)%Qright(1),blocks(k)%Right(1)%map)
-    enddo
   end subroutine build_blocks_superc
   !
   subroutine fill_superc_map(nlevels,charge,map)
@@ -293,23 +296,25 @@ contains
     do k=1,size(blocks)
       ql = qmin+k-1
       qr = Q-ql
-      blocks(k)%Qleft    = [ql,0]
-      blocks(k)%Qright   = [qr,0]
-      blocks(k)%DimLeft  = binomial(2*Nleft,ql)
-      blocks(k)%DimRight = binomial(2*Nright,qr)
-      blocks(k)%Offset   = offset
-      offset = offset + blocks(k)%DimLeft*blocks(k)%DimRight
+      associate(b=>blocks(k))
+        b%Qleft    = [ql,0]
+        b%Qright   = [qr,0]
+        b%DimLeft  = binomial(2*Nleft,ql)
+        b%DimRight = binomial(2*Nright,qr)
+        b%Offset   = offset
+        if(min(b%DimLeft,b%DimRight)<1)error stop "build_blocks_nonsu2: invalid map dimensions"
+        if(b%DimLeft>(Dim-offset)/b%DimRight)error stop "build_blocks_nonsu2: sector overflow"
+        offset = offset+b%DimLeft*b%DimRight
+        !
+        ! Keep local bases only. No array of global product states.
+        allocate(b%Left(1),b%Right(1))
+        call map_allocate(b%Left,[b%DimLeft])
+        call map_allocate(b%Right,[b%DimRight])
+        call fill_number_map(2*Nleft,ql,b%Left(1)%map)
+        call fill_number_map(2*Nright,qr,b%Right(1)%map)
+      end associate
     enddo
     if(offset/=Dim)error stop "build_blocks_nonsu2: inconsistent sector dimension"
-    !
-    ! Keep local bases only. No array of global product states.
-    do k=1,size(blocks)
-      allocate(blocks(k)%Left(1),blocks(k)%Right(1))
-      call map_allocate(blocks(k)%Left,[blocks(k)%DimLeft])
-      call map_allocate(blocks(k)%Right,[blocks(k)%DimRight])
-      call fill_number_map(2*Nleft,blocks(k)%Qleft(1),blocks(k)%Left(1)%map)
-      call fill_number_map(2*Nright,blocks(k)%Qright(1),blocks(k)%Right(1)%map)
-    enddo
   end subroutine build_blocks_nonsu2
   !
   subroutine fill_number_map(nlevels,charge,map)

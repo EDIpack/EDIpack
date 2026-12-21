@@ -1,7 +1,7 @@
 program test_setup_hybridization_superc
   USE ED_INPUT_VARS, only: ed_mode,bath_type,Norb,Nspin,Nbath
   USE ED_VARS_GLOBAL, only: dmft_bath,Nnambu
-  USE ED_OPERATORS_SUPERC, only: setup_hybridization_superc
+  USE ED_HAMILTONIAN_SUPERC_COMMON, only: setup_hybridization_superc
   implicit none
   character(8),parameter :: baths(*)=[character(8)::"normal","hybrid","replica","general"]
   complex(8),allocatable :: amplitudes(:,:,:)
