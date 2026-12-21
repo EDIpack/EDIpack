@@ -83,7 +83,7 @@ contains
 
   subroutine run_test(sparse,umatrix,hk)
     logical :: sparse,umatrix,hk
-    ED_SPARSE_H    =sparse
+    ED_HXV         =merge("sparse","direct",sparse)
     ED_READ_UMATRIX=umatrix
     ED_USE_KANAMORI=hk
     if(.not.umatrix.AND..not.hk)call set_twobody_hk()

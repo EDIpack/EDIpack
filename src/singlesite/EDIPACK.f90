@@ -11,6 +11,7 @@ MODULE EDIPACK
        ed_input_file      , &
        ed_mode            , &
        ed_read_umatrix    , &
+       ed_hxv             , &
        ed_sparse_H        , &
        ed_use_kanamori    , &
        ed_profile         , &

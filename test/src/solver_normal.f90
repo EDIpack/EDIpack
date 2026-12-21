@@ -35,9 +35,10 @@ program solver_normal
        error stop "solver_normal: expected two orbitals and at least two bath entries"
 #ifdef REFERENCE
   if(.not.reference)error stop "solver_normal: master writes the serial reference only"
+  ed_sparse_H = .true.
 #else
+  if(reference)ed_hxv = "sparse"
 #endif
-  if(reference)ed_sparse_H = .true.
   lanc_dim_threshold = 4
   lanc_tolerance = 1d-12
   rdm_flag = .true.

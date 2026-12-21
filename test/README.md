@@ -24,7 +24,7 @@ We test all cases using 2-orbital problems:
 
 
 Each code includes tests for different options, according to the following options:  
-* `ED_SPARSE_H     = T/F` *(sparse or direct solver)*  
+* `ED_HXV          = sparse/direct` *(sparse or direct solver)*
 * `ED_READ_UMATRIX = T/F` *(interaction controlled by local parameter* `Uloc`,`Ust`,`Jh`,`Jx`,`Jp`  *or read from file)*
 * `ED_USE_KANAMORI = T/F` *(either read from file or use* `add_twobody_operator`   *procedure to set the interaction terms)*
 

@@ -39,51 +39,25 @@ contains
   end function normal_min_local
 
 
-  ! Resolve the requested product. Keep ed_sparse_H for the original
-  ! Up/Dw path and for automatic serial selection.
+  ! Dense sectors retain Fock order. Resolve the same input in
+  ! serial and MPI, including phonon sectors.
   integer function normal_HxV_method(dense) result(method)
     logical,intent(in) :: dense
     !
     method = HXV_DENSE
     if(dense)return
-    method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
-    ! Orbital charges already separate the hopping matrices.
-    ! Map explicit FACTORIZED to STORED in serial and MPI.
-    if(.not.ed_total_ud)then
-       select case(ed_hxv_method)
-       case("factorized","stored")
-          method = HXV_STORED
-       case("direct")
-          method = HXV_DIRECT
-       end select
-       return
-    endif
-    ! Explicit phonon products retain the electronic cut for all slices.
-    if(Nph>0.and.ed_total_ud.and.ed_hxv_method=="factorized")then
-       method = HXV_FACTORIZED
-       return
-    endif
-    if(Nph>0.and.ed_total_ud.and.MpiSize==1)then
-       select case(ed_hxv_method)
-       case("direct")
-          method = HXV_DIRECT
-       case("stored")
-          method = HXV_STORED
-       end select
-       return
-    endif
-    if(.not.nonlocal_sector_normal())return
-    select case(ed_hxv_method)
-    case("auto")
-       if(MpiStatus)method = HXV_FACTORIZED
+    select case(ed_hxv)
     case("factorized")
-       method = HXV_FACTORIZED
+       ! The original Up/Dw layout already separates hopping terms.
+       method = HXV_STORED
+       if(nonlocal_sector_normal().or.(ed_total_ud.and.Nph>0))&
+            method = HXV_FACTORIZED
     case("direct")
        method = HXV_DIRECT
-    case("stored")
+    case("sparse")
        method = HXV_STORED
     case default
-       error stop "normal_HxV_method: invalid ed_hxv_method"
+       error stop "normal_HxV_method: invalid ED_HXV"
     end select
   end function normal_HxV_method
 

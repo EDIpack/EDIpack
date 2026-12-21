@@ -19,26 +19,22 @@ MODULE ED_MPI_NONSU2
 
 contains
 
-  ! Dense matrices retain Fock order. Serial auto and phonon auto
-  ! follow ed_sparse_H. Electronic MPI auto uses block factorization.
+  ! Dense sectors retain Fock order. Resolve the same input in
+  ! serial and MPI, including phonon sectors.
   integer function nonsu2_HxV_method(dense) result(method)
     logical,intent(in) :: dense
     !
     method = HXV_DENSE
     if(dense)return
-    method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
-    if(Nph/=0.and.MpiStatus.and.ed_hxv_method/="factorized")return
-    select case(ed_hxv_method)
-    case("auto")
-       if(MpiStatus)method = HXV_FACTORIZED
+    select case(ed_hxv)
     case("factorized")
        method = HXV_FACTORIZED
     case("direct")
        method = HXV_DIRECT
-    case("stored")
+    case("sparse")
        method = HXV_STORED
     case default
-       error stop "nonsu2_HxV_method: invalid ed_hxv_method"
+       error stop "nonsu2_HxV_method: invalid ED_HXV"
     end select
   end function nonsu2_HxV_method
 

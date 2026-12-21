@@ -256,15 +256,15 @@ MODULE ED_INPUT_VARS
   !If :code:`T` then :f:var:`lanc_nstates_total` must be greater than 1.
   ! :Default ed_finite_temp:`F`
   !
-  ! Explicit electronic products work in serial and MPI. Serial auto
-  ! and the original NORMAL Up/Dw paths follow ED_SPARSE_H.
-  character(len=16)    :: ed_hxv_method="auto"
+  character(len=16)    :: ed_hxv="sparse"
+  !Hamiltonian product in serial and MPI. Sparse stores H, direct
+  !computes H*v on demand and factorized uses charge blocks where
+  !available. NORMAL uses sparse for the original Up/Dw layout.
+  ! :Default ed_hxv:`sparse`
   !
-  logical              :: ed_sparse_H        !
-  !Flag to select  storage of the Fock space Hamiltonian as a sparse matrix
-  ! * :code:`T` : :math:`H` is stored. CPU intensive
-  ! * :code:`F` : on-the-fly :math:`H \cdot v` product is stored. Memory intensive
-  ! :Default ed_sparse_H:`T`
+  logical              :: ed_sparse_H=.true.
+  !Legacy input used only when ED_HXV is absent from file and command
+  !line. True selects sparse and false selects direct.
   !
   logical              :: ed_solve_offdiag_gf !
   !Flag to select the calculation of the off-diagonal
@@ -655,9 +655,17 @@ contains
     call parse_input_variable(ed_finite_temp,"ED_FINITE_TEMP",INPUTunit,default=.false.,comment="flag to select finite temperature method. note that if T then lanc_nstates_total must be > 1")
     call parse_input_variable(ed_sectors,"ED_SECTORS",INPUTunit,default=.false.,comment="flag to reduce sector scan for the spectrum to specific sectors +/- ed_sectors_shift.")
     call parse_input_variable(ed_sectors_shift,"ED_SECTORS_SHIFT",INPUTunit,1,comment="shift to ed_sectors")
-    call parse_input_variable(ed_hxv_method,"ED_HXV_METHOD",INPUTunit,default="auto",&
-         comment="Electronic product in eligible sectors (auto, direct, stored, factorized)")
-    call parse_input_variable(ed_sparse_H,"ED_SPARSE_H",INPUTunit,default=.true.,comment="flag to select  storage of sparse matrix H (mem--, cpu++) if TRUE, or direct on-the-fly H*v product (mem++, cpu--) if FALSE ")
+    ! check_input_variable only searches the file. Check command
+    ! line overrides too before reading the legacy logical flag.
+    call parse_cmd_variable(ed_hxv,"ED_HXV",default="")
+    if(len_trim(ed_hxv)>0.or.check_input_variable("ED_HXV",INPUTunit))then
+       call parse_input_variable(ed_hxv,"ED_HXV",INPUTunit,default="sparse",&
+            comment="Hamiltonian product (sparse, direct, factorized)")
+    else
+       call parse_input_variable(ed_sparse_H,"ED_SPARSE_H",INPUTunit,default=.true.,&
+            comment="Legacy ED_HXV selection (T sparse, F direct)")
+       ed_hxv = merge("sparse","direct",ed_sparse_H)
+    endif
     !
     !
     call parse_input_variable(ed_total_ud_,"ED_TOTAL_UD",INPUTunit,default=.true.,comment="flag to select which type of quantum numbers have to be considered: T (default) total Nup-Ndw, F orbital based Nup-Ndw")
@@ -774,12 +782,12 @@ contains
       case default ; STOP "ed_read_input: ed_mode "//trim(ed_mode)//" not valid"
     end select
     
-    ed_hxv_method = to_lower(trim(ed_hxv_method))
-    select case(ed_hxv_method)
-    case("auto","direct","stored","factorized")
-       continue
+    ed_hxv = to_lower(trim(ed_hxv))
+    select case(ed_hxv)
+    case("sparse","direct","factorized")
+       ed_sparse_H = ed_hxv=="sparse"
     case default
-       error stop "ed_read_input: invalid ED_HXV_METHOD"
+       error stop "ed_read_input: expected ED_HXV=sparse, direct or factorized"
     end select
     select case (to_lower(trim(lanc_method)))
       case("arpack","lanczos")

@@ -64,7 +64,11 @@ contains
     hk     = ED_USE_KANAMORI
     write(*,"(A50,A)")"ED_MODE   = "//str(ED_MODE)
     write(*,"(A50,A)")"BATH_TYPE = "//str(BATH_TYPE)
+#ifdef REFERENCE
     write(*,"(A50,A)")"SPARSE_H  = "//str(ED_SPARSE_H)
+#else
+    write(*,"(A50,A)")"ED_HXV    = "//trim(ED_HXV)
+#endif
     write(*,"(A50,A)")"U_MATRIX  = "//str(UMATRIX)
     write(*,"(A50,A)")"USE HK    = "//str(HK)
     call wait(1000)

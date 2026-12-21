@@ -19,29 +19,22 @@ MODULE ED_MPI_SUPERC
 
 contains
 
-  ! Dense matrices retain Fock order. Serial auto and phonon auto
-  ! follow ed_sparse_H. Electronic MPI auto uses block factorization.
+  ! Dense sectors retain Fock order. Resolve the same input in
+  ! serial and MPI, including phonon sectors.
   integer function superc_HxV_method(dense) result(method)
     logical,intent(in) :: dense
     !
     method = HXV_DENSE
     if(dense)return
-    method = merge(HXV_STORED,HXV_DIRECT,ed_sparse_H)
-    if(Nph/=0)then
-       if(ed_hxv_method=="factorized")method = HXV_FACTORIZED
-       return
-    endif
-    select case(ed_hxv_method)
-    case("auto")
-       if(MpiStatus)method = HXV_FACTORIZED
+    select case(ed_hxv)
     case("factorized")
        method = HXV_FACTORIZED
     case("direct")
        method = HXV_DIRECT
-    case("stored")
+    case("sparse")
        method = HXV_STORED
     case default
-       error stop "superc_HxV_method: invalid ed_hxv_method"
+       error stop "superc_HxV_method: invalid ED_HXV"
     end select
   end function superc_HxV_method
 

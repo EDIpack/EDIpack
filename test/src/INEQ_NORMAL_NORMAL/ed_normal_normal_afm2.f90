@@ -93,7 +93,7 @@ contains
   subroutine run_test(sparse,umatrix)
     logical :: sparse,umatrix
     integer :: ip
-    ED_SPARSE_H    =sparse
+    ED_HXV         =merge("sparse","direct",sparse)
     ED_READ_UMATRIX=umatrix
     if(umatrix)ED_USE_KANAMORI=.false.
     call ed_init_solver(bath)
