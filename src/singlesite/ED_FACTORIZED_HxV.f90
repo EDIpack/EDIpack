@@ -15,8 +15,11 @@ MODULE ED_FACTORIZED_HxV
   integer                :: sector_size=0
   real(8),allocatable    :: work_d(:)
   complex(8),allocatable :: work_c(:)
-  real(8),allocatable    :: scratch_d(:,:)
-  complex(8),allocatable :: scratch_c(:,:)
+  real(8),allocatable,target    :: scratch_d(:,:)
+  complex(8),allocatable,target :: scratch_c(:,:)
+  integer,allocatable    :: offsetT(:)
+  real(8),allocatable,target    :: Hvt_d(:)
+  complex(8),allocatable,target :: Hvt_c(:)
   integer                :: mpi_blocks=0
   !
   !
@@ -64,6 +67,10 @@ MODULE ED_FACTORIZED_HxV
   ! Initialize after init_blocks_MPI and operator construction on each rank.
   public :: init_factorized_HxV_MPI
   public :: delete_factorized_HxV_MPI
+  ! Collectively overwrite Hv with H v for one electronic slice.
+  ! Both arrays have mpiVecDim local entries, possibly zero. A missing
+  ! setup, wrong arithmetic or inconsistent local size stops execution.
+  ! Only the full product defers the inverse transpose per target.
   public :: apply_factorized_HxV_MPI
   public :: spMatVec_factorized_MPI_d
   public :: spMatVec_factorized_MPI_c
@@ -627,11 +634,17 @@ contains
     !
     call delete_factorized_HxV_MPI()
     mpi_blocks = size(blocks)
+    ! The transposed local length can differ from mpiVecDim.
+    allocate(offsetT(mpi_blocks))
+    offsetT(1) = 0
+    do k=2,mpi_blocks
+       offsetT(k) = offsetT(k-1)+mpiDimT(k-1)
+    enddo
     call reserve_transpose_MPI(n,is_complex)
     if(is_complex)then
-       allocate(scratch_c(n,2))
+       allocate(scratch_c(n,2),Hvt_c(sum(mpiDimT)))
     else
-       allocate(scratch_d(n,2))
+       allocate(scratch_d(n,2),Hvt_d(sum(mpiDimT)))
     endif
   end subroutine init_factorized_HxV_MPI
 
@@ -652,6 +665,9 @@ contains
   subroutine delete_factorized_HxV_MPI()
     if(allocated(scratch_d))deallocate(scratch_d)
     if(allocated(scratch_c))deallocate(scratch_c)
+    if(allocated(offsetT))deallocate(offsetT)
+    if(allocated(Hvt_d))deallocate(Hvt_d)
+    if(allocated(Hvt_c))deallocate(Hvt_c)
     mpi_blocks = 0
   end subroutine delete_factorized_HxV_MPI
 
@@ -666,7 +682,8 @@ contains
   subroutine apply_factorized_HxV_MPI_d(v,Hv)
     real(8),contiguous,intent(in) :: v(:)
     real(8),intent(out)           :: Hv(:)
-    integer                       :: q,k,it
+    integer                       :: q,k,it,lk,rk,base
+    real(8),pointer               :: Z(:,:),W(:,:)
     !
     if(.not.allocated(scratch_d).or..not.allocated(Target).or..not.allocated(mpiDim))&
          error stop "apply_factorized_HxV_MPI: inactive sector or wrong arithmetic"
@@ -676,13 +693,26 @@ contains
     !
     ! Never skip an empty input rank. It may own transposed columns.
     Hv = 0
+    Hvt_d = 0
     do q=1,mpi_blocks
-       call contract_MPI_d(HL(q),HR(q),q,q,v,Hv,.true.,scratch_d)
+       call contract_MPI_d(HL(q),HR(q),q,q,v,Hv,.true.,scratch_d,Hvt_d)
        do it=1,Nterms
           if(.not.A(it,q)%status)cycle
           k = Target(it,q)
-          call contract_MPI_d(A(it,q),B(it,q),k,q,v,Hv,.false.,scratch_d)
+          call contract_MPI_d(A(it,q),B(it,q),k,q,v,Hv,.false.,scratch_d,Hvt_d)
        enddo
+    enddo
+    !
+    ! Restore each target once, including ranks with no local rows.
+    do k=1,mpi_blocks
+       lk = HL(k)%Nrow
+       rk = HR(k)%Nrow
+       base = offsetT(k)
+       Z(1:rk,1:mpiDimLeft(k)) => Hvt_d(base+1:base+mpiDimT(k))
+       W(1:lk,1:mpiDimRight(k)) => scratch_d(1:mpiDim(k),2)
+       call vector_transpose_MPI(mpiBlockComm(k),rk,lk,Z,W,mpiBlockParent)
+       base = mpiOffset(k)
+       Hv(base+1:base+mpiDim(k)) = Hv(base+1:base+mpiDim(k))+scratch_d(1:mpiDim(k),2)
     enddo
   end subroutine apply_factorized_HxV_MPI_d
 
@@ -712,16 +742,17 @@ contains
     call contract_MPI_d(Aop,Bop,k,q,v,Hv,.false.,tmp)
   end subroutine apply_AxB_MPI_d
 
-  subroutine contract_MPI_d(Aop,Bop,k,q,v,Hv,local,work)
-    type(sparse_matrix_csr),intent(in)      :: Aop,Bop
-    integer,intent(in)                      :: k,q
-    real(8),contiguous,target,intent(in)    :: v(:)
-    real(8),intent(inout)                   :: Hv(:)
-    logical,intent(in)                      :: local
-    real(8),pointer                         :: src(:,:)
-    real(8),contiguous,target,intent(inout) :: work(:,:)
-    real(8),pointer                         :: C(:,:),Ct(:,:),Z(:,:),W(:,:)
-    integer                                 :: lq,rq,lk,rk,nr,nl,group,i,j,p,col,base
+  subroutine contract_MPI_d(Aop,Bop,k,q,v,Hv,local,work,Hvt)
+    type(sparse_matrix_csr),intent(in)               :: Aop,Bop
+    integer,intent(in)                               :: k,q
+    real(8),contiguous,target,intent(in)             :: v(:)
+    real(8),intent(inout)                            :: Hv(:)
+    logical,intent(in)                               :: local
+    real(8),pointer                                  :: src(:,:)
+    real(8),contiguous,target,intent(inout)          :: work(:,:)
+    real(8),contiguous,target,intent(inout),optional :: Hvt(:)
+    real(8),pointer                                  :: C(:,:),Ct(:,:),Z(:,:),W(:,:)
+    integer                                          :: lq,rq,lk,rk,nr,nl,group,i,j,p,col,base
     !
     lq = Aop%Ncol
     rq = Bop%Ncol
@@ -767,8 +798,14 @@ contains
     endif
     !
     ! Multiply by Hright or Bop on local columns of the transpose.
-    Z(1:rk,1:nl) => work(1:rk*nl,1)
-    Z = 0
+    ! All sources feeding k share its transposed column distribution.
+    if(present(Hvt))then
+       base = offsetT(k)
+       Z(1:rk,1:nl) => Hvt(base+1:base+mpiDimT(k))
+    else
+       Z(1:rk,1:nl) => work(1:rk*nl,1)
+       Z = 0
+    endif
     do j=1,nl
        do i=1,rk
           do p=1,Bop%row(i)%size
@@ -778,6 +815,7 @@ contains
        enddo
     enddo
     nullify(Ct)
+    if(present(Hvt))return
     !
     ! Restore the destination layout and accumulate without conjugation.
     W(1:lk,1:mpiDimRight(k)) => work(1:lk*mpiDimRight(k),2)
@@ -799,7 +837,8 @@ contains
   subroutine apply_factorized_HxV_MPI_c(v,Hv)
     complex(8),contiguous,intent(in) :: v(:)
     complex(8),intent(out)           :: Hv(:)
-    integer                          :: q,k,it
+    integer                          :: q,k,it,lk,rk,base
+    complex(8),pointer               :: Z(:,:),W(:,:)
     !
     if(.not.allocated(scratch_c).or..not.allocated(Target).or..not.allocated(mpiDim))&
          error stop "apply_factorized_HxV_MPI: inactive sector or wrong arithmetic"
@@ -809,13 +848,26 @@ contains
     !
     ! Never skip an empty input rank. It may own transposed columns.
     Hv = 0
+    Hvt_c = 0
     do q=1,mpi_blocks
-       call contract_MPI_c(HL(q),HR(q),q,q,v,Hv,.true.,scratch_c)
+       call contract_MPI_c(HL(q),HR(q),q,q,v,Hv,.true.,scratch_c,Hvt_c)
        do it=1,Nterms
           if(.not.A(it,q)%status)cycle
           k = Target(it,q)
-          call contract_MPI_c(A(it,q),B(it,q),k,q,v,Hv,.false.,scratch_c)
+          call contract_MPI_c(A(it,q),B(it,q),k,q,v,Hv,.false.,scratch_c,Hvt_c)
        enddo
+    enddo
+    !
+    ! Restore each target once, including ranks with no local rows.
+    do k=1,mpi_blocks
+       lk = HL(k)%Nrow
+       rk = HR(k)%Nrow
+       base = offsetT(k)
+       Z(1:rk,1:mpiDimLeft(k)) => Hvt_c(base+1:base+mpiDimT(k))
+       W(1:lk,1:mpiDimRight(k)) => scratch_c(1:mpiDim(k),2)
+       call vector_transpose_MPI(mpiBlockComm(k),rk,lk,Z,W,mpiBlockParent)
+       base = mpiOffset(k)
+       Hv(base+1:base+mpiDim(k)) = Hv(base+1:base+mpiDim(k))+scratch_c(1:mpiDim(k),2)
     enddo
   end subroutine apply_factorized_HxV_MPI_c
 
@@ -845,16 +897,17 @@ contains
     call contract_MPI_c(Aop,Bop,k,q,v,Hv,.false.,tmp)
   end subroutine apply_AxB_MPI_c
 
-  subroutine contract_MPI_c(Aop,Bop,k,q,v,Hv,local,work)
-    type(sparse_matrix_csr),intent(in)         :: Aop,Bop
-    integer,intent(in)                         :: k,q
-    complex(8),contiguous,target,intent(in)    :: v(:)
-    complex(8),intent(inout)                   :: Hv(:)
-    logical,intent(in)                         :: local
-    complex(8),pointer                         :: src(:,:)
-    complex(8),contiguous,target,intent(inout) :: work(:,:)
-    complex(8),pointer                         :: C(:,:),Ct(:,:),Z(:,:),W(:,:)
-    integer                                    :: lq,rq,lk,rk,nr,nl,group,i,j,p,col,base
+  subroutine contract_MPI_c(Aop,Bop,k,q,v,Hv,local,work,Hvt)
+    type(sparse_matrix_csr),intent(in)                  :: Aop,Bop
+    integer,intent(in)                                  :: k,q
+    complex(8),contiguous,target,intent(in)             :: v(:)
+    complex(8),intent(inout)                            :: Hv(:)
+    logical,intent(in)                                  :: local
+    complex(8),pointer                                  :: src(:,:)
+    complex(8),contiguous,target,intent(inout)          :: work(:,:)
+    complex(8),contiguous,target,intent(inout),optional :: Hvt(:)
+    complex(8),pointer                                  :: C(:,:),Ct(:,:),Z(:,:),W(:,:)
+    integer                                             :: lq,rq,lk,rk,nr,nl,group,i,j,p,col,base
     !
     lq = Aop%Ncol
     rq = Bop%Ncol
@@ -900,8 +953,14 @@ contains
     endif
     !
     ! Multiply by Hright or Bop on local columns of the transpose.
-    Z(1:rk,1:nl) => work(1:rk*nl,1)
-    Z = 0
+    ! All sources feeding k share its transposed column distribution.
+    if(present(Hvt))then
+       base = offsetT(k)
+       Z(1:rk,1:nl) => Hvt(base+1:base+mpiDimT(k))
+    else
+       Z(1:rk,1:nl) => work(1:rk*nl,1)
+       Z = 0
+    endif
     do j=1,nl
        do i=1,rk
           do p=1,Bop%row(i)%size
@@ -911,6 +970,7 @@ contains
        enddo
     enddo
     nullify(Ct)
+    if(present(Hvt))return
     !
     ! Restore the destination layout and accumulate without conjugation.
     W(1:lk,1:mpiDimRight(k)) => work(1:lk*mpiDimRight(k),2)
