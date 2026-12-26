@@ -1,7 +1,7 @@
 MODULE ED_BATH_DMFT
   !:synopsis: Routines to allocate, read and write the bath
   !A class for the the :f:var:`effective_bath` data structure describing the effective bath in the code. 
-  USE SF_CONSTANTS, only: zero
+  USE SF_CONSTANTS, only: zero,pi
   USE SF_IOTOOLS, only:free_unit,reg,file_length,str
   USE SF_LINALG, only: eye,inv
   USE SF_ARRAYS, only:linspace
@@ -181,10 +181,15 @@ contains
 #endif
     !
     ! Initialize the :f:var:`effective_bath` input :f:var:`dmft_bath`.
-    ! The energy parameters :f:var:`e` are constructed using a centered :f:var:`nbath` discretization of the flat band of width 2 :f:var:`ed_hw_bath`.
-    ! The hybridization parameters :f:var:`v` are set to :math:`\tfrac{1}{\sqrt{nbath}`.
-    ! The superconducting parameters :f:var:`d`, if any, are set to :f:var:`deltasc`
-    ! The spin-flip parameters :f:var:`u`, if any, are set equal to :f:var:`v`.
+    ! Each rank fills the same allocated bath. A restart takes priority.
+    ! The default grid retains the legacy hybridization floor and U=V
+    ! in NONSU2. For normal and hybrid baths, ED_BATH_INIT=semicircle
+    ! sets E and V by second-kind Gauss-Chebyshev
+    ! quadrature. SUPERC adds D. NONSU2 splits the weight between V
+    ! and U so each spin row has integrated weight ED_BATH_T**2.
+    ! Hybrid baths share E and D. Signed orbital scales set the
+    ! relative signs of the initial rank-one NORMAL coupling.
+    ! The half-bandwidth must be positive and abs(U/V) below one.
     ! The replica/general local bath Hamiltonians are built out of the initial values of :math:`\vec{\lambda}`, using the matrix decomposition.
     !
     !.. note::
@@ -197,7 +202,7 @@ contains
     integer              :: i,ibath,isym,unit,flen,Nh,Nsym
     integer              :: io,jo,iorb,ispin,jorb,jspin
     logical              :: IOfile,diagonal_hsym,equal_lambdas
-    real(8)              :: de
+    real(8)              :: de,theta,weight,eta
     real(8)              :: offset(Nbath)
     !
 #ifdef _DEBUG
@@ -207,6 +212,45 @@ contains
     if(Nbath.eq.0)return    
     !
     if(.not.dmft_bath%status)stop "ERROR init_dmft_bath error: bath not allocated"
+    !
+    ! Read the site-specific restart before selecting a fresh grid.
+    inquire(file=trim(Hfile)//trim(ed_file_suffix)//".restart",exist=IOfile)
+    if(IOfile)then
+       call read_dmft_bath(used=.false.)
+       return
+    endif
+    !
+    if(ed_bath_init=='semicircle')then
+       if(bath_type/='normal'.and.bath_type/='hybrid')&
+            error stop "init_dmft_bath: semicircle requires BATH_TYPE=normal or hybrid"
+       if(any(ed_bath_hw<=0d0))&
+            error stop "init_dmft_bath: ED_BATH_HW must be positive"
+       if(ed_mode=='nonsu2')then
+          if(any(abs(ed_bath_eta)>=1d0))&
+               error stop "init_dmft_bath: require abs(ED_BATH_ETA)<1"
+       endif
+       !
+       ! Ascending nodes and square roots of normalized weights.
+       do ibath=1,Nbath
+          theta  = pi*ibath/(Nbath+1)
+          weight = sqrt(2d0/(Nbath+1))*sin(theta)
+          do io=1,size(dmft_bath%e,2)
+             dmft_bath%e(:,io,ibath) = ed_bath_center(io) - ed_bath_hw(io)*cos(theta)
+             if(ed_mode=='superc')dmft_bath%d(:,io,ibath) = ed_bath_delta(io)
+          enddo
+          !
+          do iorb=1,Norb
+             dmft_bath%v(:,iorb,ibath) = ed_bath_t(iorb)*weight
+             if(ed_mode=='nonsu2')then
+                eta = ed_bath_eta(iorb)
+                dmft_bath%v(:,iorb,ibath) = dmft_bath%v(:,iorb,ibath)/sqrt(1d0+eta**2)
+                dmft_bath%u(:,iorb,ibath) = eta*dmft_bath%v(:,iorb,ibath)
+             endif
+          enddo
+       enddo
+       return
+    endif
+    if(ed_bath_init/='default')error stop "init_dmft_bath: invalid ED_BATH_INIT"
     !
     select case(bath_type)
     case default
@@ -296,14 +340,6 @@ contains
        !
     end select
     !
-    !
-    !
-    !Read from file if exist:
-    inquire(file=trim(Hfile)//trim(ed_file_suffix)//".restart",exist=IOfile)
-    if(IOfile)then
-       call read_dmft_bath(used=.false.)
-    endif
-    
   end subroutine init_dmft_bath
 
 

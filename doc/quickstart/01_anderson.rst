@@ -79,9 +79,83 @@ correct size of the bath array is evaluated internally by the
    call ed_init_solver(bath)
 
 
-Upon initialization the bath is guessed from a flat distribution
-centered around zero and with half-width :f:var:`ed_hw_bath`. Here we
-update the bath optimizing it against the non-interacting Bethe
+A site-specific :code:`HFILE<suffix>.restart` takes precedence over
+any initial guess. Without a restart, :code:`ED_BATH_INIT=default`
+keeps the original grid set by :f:var:`ed_hw_bath` and the original
+hybridizations. For a semicircular band, set
+
+.. code-block:: text
+
+   BATH_TYPE=normal
+   ED_BATH_INIT=semicircle
+
+For each orbital, use a normalized semicircle of half-bandwidth
+:math:`D>0` centered at :math:`c`. With :math:`N` bath levels per
+orbital, Gauss-Chebyshev quadrature of the second kind gives
+
+.. math::
+
+   \theta_k = \frac{k\pi}{N+1},\qquad
+   \epsilon_k = c-D\cos\theta_k,\qquad
+   v_k = t\sqrt{\frac{2}{N+1}}\sin\theta_k,
+   \quad k=1,\ldots,N.
+
+For a normal bath the optional inputs take :code:`NORB` comma-separated
+values, shared by both spins. Defaults are evaluated at input time.
+
+* :code:`ED_BATH_HW` sets :math:`D` (default :code:`ED_HW_BATH`).
+* :code:`ED_BATH_CENTER` sets :math:`c` (default zero).
+* :code:`ED_BATH_T` sets :math:`t` (default :math:`D/2`).
+* :code:`ED_BATH_DELTA` sets the SUPERC pairing on every level
+  (default :code:`DELTASC`).
+* :code:`ED_BATH_ETA` sets the NONSU2 spin-flip ratio :math:`\eta`
+  (default zero, :math:`|\eta|<1`).
+
+NORMAL and SUPERC use :math:`V_k=v_k`. NONSU2 uses
+:math:`V_k=v_k/\sqrt{1+\eta^2}` and :math:`U_k=\eta V_k`.
+Each spin row has weight :math:`\sum_k(V_k^2+U_k^2)=t^2`.
+The two spin eigenvalues :math:`V_k(1\pm\eta)` are both nonzero
+for nonzero :math:`t`. Setting :math:`\eta=0` gives a spin-diagonal
+initial guess.
+
+For :code:`BATH_TYPE=hybrid`, :code:`NBATH` counts shared levels.
+Give a single value for each of :code:`ED_BATH_HW`,
+:code:`ED_BATH_CENTER` and :code:`ED_BATH_DELTA`. The scales and
+spin-flip ratios remain orbital dependent. For example, with two
+orbitals one can use
+
+.. code-block:: text
+
+   NORB=2
+   NBATH=4
+   BATH_TYPE=hybrid
+   ED_BATH_INIT=semicircle
+   ED_BATH_HW=1.6
+   ED_BATH_CENTER=0.2
+   ED_BATH_T=0.4,-0.5
+
+Each orbital couples to the same levels with a signed amplitude
+:math:`t_a` set by :code:`ED_BATH_T`. In NORMAL this gives
+
+.. math::
+
+   V_{ak} = t_a \sqrt{w_k}, \qquad
+   w_k = \frac{2}{N+1}\sin^2\theta_k, \qquad
+   \Delta_{ab}(z) = t_a t_b \sum_{k=1}^N
+   \frac{w_k}{z-\epsilon_k}.
+
+The initial coupling matrix has rank one for a nonzero vector
+:math:`\mathbf{t}`. Only the orbital combination proportional to
+:math:`\sum_a t_a d_a` couples directly to the bath. The integrated
+spectral weight is :math:`t_a t_b`, so opposite signs in the example
+give a negative interorbital weight while leaving both diagonal
+weights unchanged. The fit can vary the couplings independently.
+
+SUPERC uses the same signed amplitudes with shared pairing. In
+NONSU2 the spin splitting of the amplitudes described above preserves
+the common level dependence :math:`\sqrt{w_k}` for both spin channels.
+
+Here we optimize the initial bath against the non-interacting Bethe
 lattice Green's function:
 
 .. code-block:: fortran

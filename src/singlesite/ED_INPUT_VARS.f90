@@ -330,8 +330,27 @@ MODULE ED_INPUT_VARS
   !
   real(8)              :: ed_hw_bath        !
   !Half-bandwidth for bath level initialization if :f:var:`bath_type` = :code:`normal, hybrid` . 
-  !The levels will be equispaced in the range  :code:`[-hw,hw]`
   ! :Default ed_hw_bath:`2d0`
+  !
+  character(len=16)    :: ed_bath_init = 'default'
+  !Fresh bath initialization. Use semicircle for Gauss-Chebyshev
+  !quadrature of the second kind with normal or hybrid baths.
+  ! :Default ed_bath_init:`default`
+  !
+  real(8),allocatable  :: ed_bath_hw(:)
+  !Positive semicircle half-bandwidth per band (one shared band for hybrid).
+  !
+  real(8),allocatable  :: ed_bath_center(:)
+  !Band center per band (one shared band for hybrid).
+  !
+  real(8),allocatable  :: ed_bath_t(:)
+  !Hybridization scale (default half the half-bandwidth) per orbital for semicircle.
+  !
+  real(8),allocatable  :: ed_bath_eta(:)
+  !NONSU2 spin-flip ratio U/V, absolute value below one per orbital for semicircle.
+  !
+  real(8),allocatable  :: ed_bath_delta(:)
+  !SUPERC pairing amplitude per band (one shared band for hybrid).
   !
   logical              :: ed_obs_all        !
   !Flag to print observables for every loop
@@ -562,7 +581,7 @@ contains
     USE SF_MPI
     character(len=*) :: INPUTunit
     logical          :: master=.true.,bool
-    integer          :: i,iorb,rank=0
+    integer          :: i,iorb,Nband,rank=0
     integer          :: unit_xmu, unit_gph
 #ifdef _DEBUG
     if(ed_verbose>2)write(Logfile,"(A,A)")"DEBUG ed_read_input: read input from",trim(INPUTunit)
@@ -692,7 +711,36 @@ contains
     call parse_input_variable(ed_profile,"ED_PROFILE",INPUTunit,default=.false.,&
          comment="Append timings and MPI vector traffic to full_profile<suffix>.ed")
     call parse_input_variable(ed_verbose,"ED_VERBOSE",INPUTunit,default=3,comment="Verbosity level: 0=almost nothing --> 5:all. Really: all")
-    call parse_input_variable(ed_hw_bath,"ed_hw_bath",INPUTunit,default=2d0,comment="half-bandwidth for the bath initialization: flat in -ed_hw_bath:ed_hw_bath")
+    call parse_input_variable(ed_hw_bath,"ed_hw_bath",INPUTunit,default=2d0,comment="half-bandwidth for the bath initialization: default grid and semicircle")
+    call parse_input_variable(ed_bath_init,"ED_BATH_INIT",INPUTunit,default='default',&
+         comment="Fresh bath initialization: default or semicircle (normal or hybrid)")
+    ed_bath_init = to_lower(trim(ed_bath_init))
+    if(allocated(ed_bath_hw))deallocate(ed_bath_hw)
+    if(allocated(ed_bath_center))deallocate(ed_bath_center)
+    if(allocated(ed_bath_t))deallocate(ed_bath_t)
+    if(allocated(ed_bath_eta))deallocate(ed_bath_eta)
+    if(allocated(ed_bath_delta))deallocate(ed_bath_delta)
+    if(ed_bath_init=='semicircle')then
+       ! Hybrid levels and pairing are shared by all orbitals.
+       Nband = Norb
+       if(bath_type=='hybrid')Nband = 1
+       allocate(ed_bath_hw(Nband))
+       call parse_input_variable(ed_bath_hw,"ED_BATH_HW",INPUTunit,&
+            default=(/(ed_hw_bath,i=1,Nband)/),comment="Positive semicircle half-bandwidth (one value for hybrid)")
+       allocate(ed_bath_center(Nband))
+       call parse_input_variable(ed_bath_center,"ED_BATH_CENTER",INPUTunit,&
+            default=(/(0d0,i=1,Nband)/),comment="Band center (one value for hybrid)")
+       allocate(ed_bath_t(Norb))
+       call parse_input_variable(ed_bath_t,"ED_BATH_T",INPUTunit,&
+            default=(/(ed_bath_hw(min(i,Nband))/2d0,i=1,Norb)/),&
+            comment="Hybridization scale per orbital (default D/2)")
+       allocate(ed_bath_eta(Norb))
+       call parse_input_variable(ed_bath_eta,"ED_BATH_ETA",INPUTunit,&
+            default=(/(0d0,i=1,Norb)/),comment="NONSU2 spin-flip ratio U/V, absolute value below one (Norb)")
+       allocate(ed_bath_delta(Nband))
+       call parse_input_variable(ed_bath_delta,"ED_BATH_DELTA",INPUTunit,&
+            default=(/(deltasc,i=1,Nband)/),comment="SUPERC pairing amplitude (one value for hybrid)")
+    endif
     call parse_input_variable(ed_offset_bath,"ed_offset_bath",INPUTunit,default=1d-1,comment="offset for the initialization of diagonal terms in replica/general bath: -offset:offset")
 
     !
