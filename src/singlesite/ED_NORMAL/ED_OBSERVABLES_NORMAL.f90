@@ -630,7 +630,7 @@ contains
                             call c(jorb,mup,k3,sg3)  !UP
                             call cdg(iorb,k3,k4,sg4) !UP
                             jup=binary_search(sectorI%H(1)%map,k4)
-                            j_el   = jup + (idw-1)*sectorI%DimUp
+                            j_el   = jup + (jdw-1)*sectorI%DimUp
                             j = j_el + (iph-1)*sectorI%DimEl
                             !
 #ifdef _CMPLX_NORMAL
@@ -929,10 +929,13 @@ contains
 #endif
 #ifdef _MPI
     if(MpiStatus)then
+       call Bcast_MPI(MpiComm,ed_Epot)
        call Bcast_MPI(MpiComm,ed_Eknot)
        call Bcast_MPI(MpiComm,ed_Ehartree)
        call Bcast_MPI(MpiComm,ed_Dust)
        call Bcast_MPI(MpiComm,ed_Dund)
+       call Bcast_MPI(MpiComm,ed_Dse)
+       call Bcast_MPI(MpiComm,ed_Dph)
        call Bcast_MPI(MpiComm,ed_Eeph)
        call Bcast_MPI(MpiComm,ed_Eph)
     endif
