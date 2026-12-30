@@ -99,6 +99,7 @@ module ED_EIGENSPACE
   !functions
   public :: es_return_dvec
   public :: es_return_cvec
+  public :: es_mpi_range        !contiguous share of 1..Dim for this rank
   public :: es_return_gs_degeneracy!get the number of degenerate GS !checked
   !
   type(sparse_espace)                        :: state_list
@@ -720,10 +721,12 @@ contains        !some routine to perform simple operation on the lists
   end subroutine  es_return_cvector_default
 
 #ifdef _MPI
-  subroutine es_return_dvector_mpi(MpiComm,space,n,vector)
+  subroutine es_return_dvector_mpi(MpiComm,space,n,vector,all)
     integer                          :: MpiComm
     type(sparse_espace),intent(in)   :: space
     integer,optional,intent(in)      :: n
+    logical,optional,intent(in)      :: all  !if .true. return the full vector on every rank (default: master only)
+    logical                          :: lall,full
     real(8),dimension(:),allocatable :: vtmp
     real(8),dimension(:),allocatable :: vector
     type(sparse_estate),pointer      :: c
@@ -759,18 +762,24 @@ contains        !some routine to perform simple operation on the lists
     if(Dim/=Ndim)stop "es_return_dvector_MPI ERROR: Dim != Ndim from v chunks"
     !
     MpiMaster = get_master_MPI(MpiComm)
+    lall = .false. ; if(present(all))lall = all
+    full = MpiMaster.OR.lall    !this rank receives the full vector
     !
     if(.not.c%itwin)then
-       if(MpiMaster)then
+       if(full)then
           allocate(Vector(Ndim))
        else
           allocate(Vector(1))
        endif
        Vector = 0d0
-       call gather_vector_MPI(MpiComm,c%dvec,Vector)
+       if(lall)then
+          call allgather_vector_MPI(MpiComm,c%dvec,Vector)
+       else
+          call gather_vector_MPI(MpiComm,c%dvec,Vector)
+       endif
     else
        !
-       if(MpiMaster)then
+       if(full)then
           allocate(Vtmp(Ndim))
           allocate(Order(Dim))
           call twin_sector_order(c%twin%sector,Order)
@@ -778,8 +787,12 @@ contains        !some routine to perform simple operation on the lists
           allocate(Vtmp(1))
        endif
        Vtmp = 0d0
-       call gather_vector_MPI(MpiComm,c%twin%dvec,Vtmp)
-       if(MpiMaster)then
+       if(lall)then
+          call allgather_vector_MPI(MpiComm,c%twin%dvec,Vtmp)
+       else
+          call gather_vector_MPI(MpiComm,c%twin%dvec,Vtmp)
+       endif
+       if(full)then
           allocate(Vector(Ndim))
           forall(i=1:Dim)Vector(i) = Vtmp(Order(i))
           deallocate(Order)
@@ -792,10 +805,12 @@ contains        !some routine to perform simple operation on the lists
     if(associated(c))nullify(c)
   end subroutine  es_return_dvector_mpi
 
-  subroutine es_return_cvector_mpi(MpiComm,space,n,vector)
+  subroutine es_return_cvector_mpi(MpiComm,space,n,vector,all)
     integer                             :: MpiComm
     type(sparse_espace),intent(in)      :: space
     integer,optional,intent(in)         :: n
+    logical,optional,intent(in)         :: all  !if .true. return the full vector on every rank (default: master only)
+    logical                             :: lall,full
     complex(8),dimension(:),allocatable :: vtmp
     complex(8),dimension(:),allocatable :: vector
     type(sparse_estate),pointer         :: c
@@ -830,18 +845,24 @@ contains        !some routine to perform simple operation on the lists
     if(Dim/=Ndim)stop "es_return_cvector_MPI ERROR: Dim != Ndim from v chunks"
     !
     MpiMaster = get_master_MPI(MpiComm)
+    lall = .false. ; if(present(all))lall = all
+    full = MpiMaster.OR.lall    !this rank receives the full vector
     !
     if(.not.c%itwin)then
-       if(MpiMaster)then
+       if(full)then
           allocate(Vector(Ndim))
        else
           allocate(Vector(1))
        endif
        Vector = zero
-       call gather_vector_MPI(MpiComm,c%cvec,Vector)
+       if(lall)then
+          call allgather_vector_MPI(MpiComm,c%cvec,Vector)
+       else
+          call gather_vector_MPI(MpiComm,c%cvec,Vector)
+       endif
     else
        !
-       if(MpiMaster)then
+       if(full)then
           allocate(Vtmp(Ndim))
           allocate(Order(Dim))
           call twin_sector_order(c%twin%sector,Order)
@@ -849,8 +870,12 @@ contains        !some routine to perform simple operation on the lists
           allocate(Vtmp(1))
        endif
        Vtmp = zero
-       call gather_vector_MPI(MpiComm,c%twin%cvec,Vtmp)
-       if(MpiMaster)then
+       if(lall)then
+          call allgather_vector_MPI(MpiComm,c%twin%cvec,Vtmp)
+       else
+          call gather_vector_MPI(MpiComm,c%twin%cvec,Vtmp)
+       endif
+       if(full)then
           allocate(Vector(Ndim))
           forall(i=1:Dim)Vector(i) = Vtmp(Order(i))
           deallocate(Order)
@@ -867,14 +892,15 @@ contains        !some routine to perform simple operation on the lists
 
 
 
-  function es_return_dvec(space,n) result(vector)
+  function es_return_dvec(space,n,all) result(vector)
     type(sparse_espace),intent(in)   :: space
     integer,optional,intent(in)      :: n
+    logical,optional,intent(in)      :: all !MPI: if .true. every rank gets the full vector (default: master only)
     real(8),dimension(:),allocatable :: vector
     if(allocated(vector))deallocate(vector)
 #ifdef _MPI    
     if(MpiStatus)then
-       call es_return_dvector_mpi(MpiComm,space,n,vector)
+       call es_return_dvector_mpi(MpiComm,space,n,vector,all)
     else
        call es_return_dvector_default(space,n,vector)
     endif
@@ -884,14 +910,15 @@ contains        !some routine to perform simple operation on the lists
   end function es_return_dvec
 
 
-  function es_return_cvec(space,n) result(vector)
+  function es_return_cvec(space,n,all) result(vector)
     type(sparse_espace),intent(in)      :: space
     integer,optional,intent(in)         :: n
+    logical,optional,intent(in)         :: all !MPI: if .true. every rank gets the full vector (default: master only)
     complex(8),dimension(:),allocatable :: vector
     if(allocated(vector))deallocate(vector)
 #ifdef _MPI    
     if(MpiStatus)then
-       call es_return_cvector_mpi(MpiComm,space,n,vector)
+       call es_return_cvector_mpi(MpiComm,space,n,vector,all)
     else
        call es_return_cvector_default(space,n,vector)
     endif
@@ -899,6 +926,28 @@ contains        !some routine to perform simple operation on the lists
     call es_return_cvector_default(space,n,vector)
 #endif
   end function es_return_cvec
+
+
+  subroutine es_mpi_range(Dim,istart,iend)
+    !
+    !Contiguous share [istart,iend] of 1..Dim for this rank of MpiComm
+    !(the last rank takes the remainder). Without MPI: 1..Dim.
+    !
+    integer,intent(in)  :: Dim
+    integer,intent(out) :: istart,iend
+    integer             :: rank,nsize,q
+    istart = 1 ; iend = Dim
+#ifdef _MPI
+    if(MpiStatus)then
+       rank = get_rank_MPI(MpiComm)
+       nsize = get_size_MPI(MpiComm)
+       q    = Dim/nsize
+       istart = rank*q + 1
+       iend   = (rank+1)*q
+       if(rank==nsize-1)iend = Dim
+    endif
+#endif
+  end subroutine es_mpi_range
 
 
 
