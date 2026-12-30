@@ -76,6 +76,8 @@ contains
 #endif
     !Calculate the values of the local observables
     integer                 :: val
+    integer                 :: istart,iend
+    real(8)                 :: wnorm
     integer,dimension(2*Ns) :: ib
     integer,dimension(2,Ns) :: Nud
     integer,dimension(Ns)   :: IbUp,IbDw
@@ -121,7 +123,7 @@ contains
     do istate=1,state_list%size
        isector = es_return_sector(state_list,istate)
        Ei      = es_return_energy(state_list,istate)
-       v_state    =  es_return_cvec(state_list,istate)       
+       v_state    =  es_return_cvec(state_list,istate,all=.true.)       
 #ifdef _DEBUG
        if(ed_verbose>3)write(Logfile,"(A)")&
             "DEBUG observables_superc: get contribution from state:"//str(istate)
@@ -130,9 +132,10 @@ contains
        peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
        peso = peso/zeta_function
        !
-       if(Mpimaster)then
+       !
           call build_sector(isector,sectorI)
-          do i = 1,sectorI%Dim
+          call es_mpi_range(sectorI%Dim,istart,iend)
+          do i=istart,iend
              gs_weight=peso*abs(v_state(i))**2
              iph = (i-1)/(sectorI%DimEl) + 1
              i_el = mod(i-1,sectorI%DimEl)+1
@@ -204,49 +207,34 @@ contains
 #ifdef _DEBUG
           if(ed_verbose>2)write(Logfile,"(A)")"DEBUG observables_superc: get OP"
 #endif
-          do ispin=1,Nspin 
-             !GET: <(b_up + adg_dw)(bdg_up + a_dw)> = 
-             !<b_up*bdg_up> + <adg_dw*a_dw> + <b_up*a_dw> + <adg_dw*bdg_up> = 
-             !<n_a,dw> + < 1 - n_b,up> + 2*<PHI>_ab
-             !EVALUATE [a_dw + bdg_up]|gs> = [1,1].[C_{-1},C_{+1}].[iorb,jorb].[dw,up]
-
-             !Get:
-             !\eta   = <(B_up + A^+_dw) (B^+_up + A_dw)>  = <n_Adw> + <1-n_Bup> + 2RePhi_AB
-             !\kappa = <(B_up +i.A^+_dw)(B^+_up -i.A_dw)> = <n_Adw> + <1-n_Bup> + 2ImPhi_AB
-
-             do iorb=1,Norb !A
-                do jorb=1,Norb !B 
-                   isz = getsz(isector)
-                   if(isz<Ns)then
-                      jsector = getsector(isz+1,1)
-                      veta    = apply_Cops(v_state,[one,one],[-1,1],[iorb,jorb],[2,1],isector,jsector)
-                      vkappa  = apply_Cops(v_state,[one,xi], [-1,1],[iorb,jorb],[2,1],isector,jsector)
-                      RePhi(iorb,jorb) = RePhi(iorb,jorb) + dot_product(veta,veta)*peso
-                      ImPhi(iorb,jorb) = ImPhi(iorb,jorb) + dot_product(vkappa,vkappa)*peso
-                      deallocate(veta,vkappa)
-                   endif
-                enddo
-             enddo
-          enddo
-          !
+          !superconducting OP: evaluated below from the anomalous part of full_denmat
           call delete_sector(sectorI)
           !
-       endif
+       !
        !
        if(allocated(v_state))deallocate(v_state)
        !
     enddo
+    !sum the contributions of all ranks
+    call ed_allreduce_sum(dens)
+    call ed_allreduce_sum(dens_up)
+    call ed_allreduce_sum(dens_dw)
+    call ed_allreduce_sum(docc)
+    call ed_allreduce_sum(magz)
+    call ed_allreduce_sum(sz2)
+    call ed_allreduce_sum(n2)
+    call ed_allreduce_sum(s2tot)
+    call ed_allreduce_sum(Prob)
+    call ed_allreduce_sum(prob_ph)
+    call ed_allreduce_sum(dens_ph)
+    call ed_allreduce_sum(X_ph)
+    call ed_allreduce_sum(X2_ph)
+    call ed_allreduce_sum(pdf_ph)
+    call ed_allreduce_sum(pdf_part)
 #ifdef _DEBUG
     if(ed_verbose>2)write(Logfile,"(A)")""
 #endif
     !
-    do iorb=1,Norb
-       do jorb=1,Norb
-          RePhi(iorb,jorb) = 0.5d0*(RePhi(iorb,jorb) - dens_dw(iorb) - (1.d0-dens_up(jorb)))
-          ImPhi(iorb,jorb) = 0.5d0*(ImPhi(iorb,jorb) - dens_dw(iorb) - (1.d0-dens_up(jorb)))
-          phisc(iorb,jorb) = dcmplx(RePhi(iorb,jorb),ImPhi(iorb,jorb))
-       enddo
-    enddo
     !
     !STATUS: IMPORTED FROM NORMAL, TO BE UPDATE TO NAMBU BASIS <\psi^+_a Psi_a>
     !     !
@@ -257,11 +245,12 @@ contains
 #endif
     if(allocated(full_denmat)) deallocate(full_denmat)
     allocate(full_denmat(Nnambu,Nnambu,Ns,Ns));full_denmat=zero
+    wnorm = 0d0
 
     do istate=1,state_list%size
       isector = es_return_sector(state_list,istate)
       Ei      = es_return_energy(state_list,istate)
-      v_state    =  es_return_cvec(state_list,istate)       
+      v_state    =  es_return_cvec(state_list,istate,all=.true.)       
 #ifdef _DEBUG
       if(ed_verbose>3)write(Logfile,"(A)")&
            "DEBUG observables_superc: get contribution from state:"//str(istate)
@@ -270,10 +259,12 @@ contains
       peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
       peso = peso/zeta_function
       !
-      if(Mpimaster)then
+      !
          call build_sector(isector,sectorI)
-         do i = 1,sectorI%Dim
+         call es_mpi_range(sectorI%Dim,istart,iend)
+         do i=istart,iend
             gs_weight=peso*abs(v_state(i))**2
+            wnorm = wnorm + gs_weight   !sum_states peso*<v|v>: the "1" in <C C^+> = <v|v> - n
             iph = (i-1)/(sectorI%DimEl) + 1
             i_el = mod(i-1,sectorI%DimEl)+1
             m    = sectorI%H(1)%map(i_el)
@@ -348,8 +339,30 @@ contains
             enddo
          enddo 
          call delete_sector(sectorI)
-      endif
+      !
    enddo
+    !sum the contributions of all ranks
+    call ed_allreduce_sum(full_denmat)
+    call ed_allreduce_sum(wnorm)
+    !
+    !SUPERCONDUCTING ORDER PARAMETER FROM THE ANOMALOUS PART OF full_denmat:
+    !F(a,b) = full_denmat(1,2,a,b) = <C^+_{a,up} C^+_{b,dw}>, so <C^+_{a,dw} C^+_{b,up}> = -F(b,a).
+    !The norms previously computed with apply_Cops on the master are
+    !\eta   = |(C_{a,dw} +   C^+_{b,up})|v>|^2 = n_{a,dw} + <v|v> - n_{b,up} - 2 Re F(b,a)
+    !\kappa = |(C_{a,dw} + i.C^+_{b,up})|v>|^2 = n_{a,dw} + <v|v> - n_{b,up} + 2 Im F(b,a)
+    do iorb=1,Norb
+       do jorb=1,Norb
+          RePhi(iorb,jorb) = dens_dw(iorb) + wnorm - dens_up(jorb) - 2d0*dreal(full_denmat(1,2,jorb,iorb))
+          ImPhi(iorb,jorb) = dens_dw(iorb) + wnorm - dens_up(jorb) + 2d0*dimag(full_denmat(1,2,jorb,iorb))
+       enddo
+    enddo
+    do iorb=1,Norb
+       do jorb=1,Norb
+          RePhi(iorb,jorb) = 0.5d0*(RePhi(iorb,jorb) - dens_dw(iorb) - (1.d0-dens_up(jorb)))
+          ImPhi(iorb,jorb) = 0.5d0*(ImPhi(iorb,jorb) - dens_dw(iorb) - (1.d0-dens_up(jorb)))
+          phisc(iorb,jorb) = dcmplx(RePhi(iorb,jorb),ImPhi(iorb,jorb))
+       enddo
+    enddo
           
 
     ! HERE COMPUTE NORMAL AND ANOMALUS 1BDM
@@ -510,6 +523,7 @@ contains
     real(8),dimension(Nspin,Norb)   :: eloc
     integer,dimension(2)            :: orbvec, orbvec_dag, spinvec, spinvec_dag
     integer                         :: iline
+    integer                         :: istart,iend
     ! 
 #ifdef _DEBUG
     write(Logfile,"(A)")"DEBUG local_energy_superc"
@@ -535,7 +549,7 @@ contains
     do istate=1,state_list%size
        isector = es_return_sector(state_list,istate)
        Ei      = es_return_energy(state_list,istate)
-       v_state    =  es_return_cvec(state_list,istate)
+       v_state    =  es_return_cvec(state_list,istate,all=.true.)
 #ifdef _DEBUG
        if(ed_verbose>3)write(Logfile,"(A)")&
             "DEBUG local_energy_superc: get contribution from state:"//str(istate)
@@ -544,10 +558,10 @@ contains
        peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
        peso = peso/zeta_function
        !
-       if(Mpimaster)then
-          !
+       !
           call build_sector(isector,sectorI)
-          do i=1,sectorI%Dim
+          call es_mpi_range(sectorI%Dim,istart,iend)
+          do i=istart,iend
              iph  = (i-1)/(sectorI%DimEl)+1
              i_el = mod(i-1,sectorI%DimEl)+1
              m    = sectorI%H(1)%map(i_el)
@@ -855,11 +869,21 @@ contains
              endif 
           enddo
           call delete_sector(sectorI)
-       endif
+       !
        !
        if(allocated(v_state))deallocate(v_state)
        !
     enddo
+    !sum the contributions of all ranks
+    call ed_allreduce_sum(ed_Epot)
+    call ed_allreduce_sum(ed_Eknot)
+    call ed_allreduce_sum(ed_Ehartree)
+    call ed_allreduce_sum(ed_Dust)
+    call ed_allreduce_sum(ed_Dund)
+    call ed_allreduce_sum(ed_Dse)
+    call ed_allreduce_sum(ed_Dph)
+    call ed_allreduce_sum(ed_Eeph)
+    call ed_allreduce_sum(ed_Eph)
     !
 #ifdef _DEBUG
     write(Logfile,"(A)")""
