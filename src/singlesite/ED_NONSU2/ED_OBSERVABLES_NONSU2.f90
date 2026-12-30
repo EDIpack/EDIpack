@@ -91,6 +91,7 @@ contains
     real(8),dimension(Norb,Norb) :: theta_upup,theta_dwdw
     real(8),dimension(Norb,Norb) :: theta_updw,theta_dwup
     real(8),dimension(Norb,Norb) :: omega_updw,omega_dwup
+    integer                      :: istart,iend
     !
 #ifdef _DEBUG
     write(Logfile,"(A)")"DEBUG observables_nonsu2"
@@ -149,7 +150,8 @@ contains
     do istate=1,state_list%size
        isector = es_return_sector(state_list,istate)
        Ei      = es_return_energy(state_list,istate)
-       v_state    =  es_return_cvec(state_list,istate)
+       !full vector on every rank: each rank sums over its share of states
+       v_state    =  es_return_cvec(state_list,istate,all=.true.)
        !
 #ifdef _DEBUG
        if(ed_verbose>3)write(Logfile,"(A)")&
@@ -159,9 +161,9 @@ contains
        peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
        peso = peso/zeta_function
        !
-       if(Mpimaster)then
           call build_sector(isector,sectorI)
-          do i = 1,sectorI%Dim
+          call es_mpi_range(sectorI%Dim,istart,iend)
+          do i = istart,iend
             !
              iph = (i-1)/(sectorI%DimEl) + 1
              i_el = mod(i-1,sectorI%DimEl) + 1
@@ -230,200 +232,30 @@ contains
                 call prob_distr_ph(v_state,val)
              end if
           enddo
-       endif
        if(allocated(v_state))deallocate(v_state)
        !
     enddo
+    !sum the contributions of all ranks
+    call ed_allreduce_sum(dens)
+    call ed_allreduce_sum(dens_up)
+    call ed_allreduce_sum(dens_dw)
+    call ed_allreduce_sum(docc)
+    call ed_allreduce_sum(magz)
+    call ed_allreduce_sum(sz2)
+    call ed_allreduce_sum(n2)
+    call ed_allreduce_sum(s2tot)
+    call ed_allreduce_sum(Prob)
+    call ed_allreduce_sum(prob_ph)
+    call ed_allreduce_sum(dens_ph)
+    call ed_allreduce_sum(X_ph)
+    call ed_allreduce_sum(X2_ph)
+    call ed_allreduce_sum(pdf_ph)
+    call ed_allreduce_sum(pdf_part)
 #ifdef _DEBUG
     if(ed_verbose>2)write(Logfile,"(A)")""
 #endif
     !
     !
-    !EVALUATE <SX> AND <SY>
-    do iorb=1,Norb
-       !
-#ifdef _DEBUG
-       if(ed_verbose>2)write(Logfile,"(A)")&
-            "DEBUG observables_nonsu2: eval in-plane magnetization <Sx>, <Sy>, a:"//str(iorb)
-#endif
-       do istate=1,state_list%size
-          isector = es_return_sector(state_list,istate)
-          Ei      = es_return_energy(state_list,istate)
-          v_state    =  es_return_cvec(state_list,istate)
-          !
-#ifdef _DEBUG
-          if(ed_verbose>3)write(Logfile,"(A)")&
-               "DEBUG observables_nonsu2: get contribution from state:"//str(istate)
-#endif
-          !
-          peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
-          peso = peso/zeta_function
-          !
-          !GET <(CDG_UP + CDG_DW)(C_UP + C_DW)> = 
-          !<CDG_UP*C_UP> + <CDG_DW*C_DW> + <CDG_UP*C_DW + CDG_DW*C_UP> = 
-          !<N_UP> + <N_DW> + <Sx> 
-          !since <Sx> = <CDG_UP*C_DW + CDG_DW*C_UP>
-          !
-          !APPLY (c_{iorb,up} + c_{iorb,dw})|gs> =  [1,1].[C_{-1},C_{-1}].[iorb,iorb].[1,2]
-          jsector = getCsector(1,1,isector)
-          if(jsector/=0)then
-             vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,iorb],[1,2],isector,jsector)                
-             magx(iorb) = magx(iorb) + dot_product(vvinit,vvinit)*peso
-             deallocate(vvinit)
-          endif
-          !
-          !GET <(-i*CDG_UP + CDG_DW)(i*C_UP + C_DW)> = 
-          !<CDG_UP*C_UP> + <CDG_DW*C_DW> - i<CDG_UP*C_DW - CDG_DW*C_UP> = 
-          !<N_UP> + <N_DW> + <Sy>
-          !since <Sy> = -i<CDG_UP*C_DW - CDG_DW*C_UP>
-          !
-          !APPLY (C_DW + i*C_UP)|gs> =  [1,xi].[C_{-1},C_{-1}].[iorb,iorb].[2,1]
-          jsector = getCsector(1,1,isector)
-          if(jsector/=0)then
-             vvinit = apply_Cops(v_state,[one,xi],[-1,-1],[iorb,iorb],[2,1],isector,jsector)                
-             if(Mpimaster)magy(iorb) = magy(iorb) + dot_product(vvinit,vvinit)*peso
-             deallocate(vvinit)
-          endif
-          !
-          if(allocated(v_state))deallocate(v_state)
-       enddo
-    enddo
-    !So we have:
-    if(MpiMaster)then
-       !<Sx> = <(CDG_UP + CDG_DW)(C_UP + C_DW)> - <N_UP> - <N_DW>
-       magx = magx - dens_up - dens_dw
-       !<Sy> = <(-i*CDG_UP + CDG_DW)(i*C_UP + C_DW)> - <N_UP> - <N_DW 
-       magy = magy - dens_up - dens_dw
-    endif
-
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")""
-#endif
-
-
-
-    !EVALUATE EXCITON OP <S_ab> AND <T^x,y,z_ab>
-#ifdef _DEBUG
-    if(ed_verbose>2)write(Logfile,"(A)")&
-         "DEBUG observables_nonsu2: eval excitoninc OP <S_av>, <T^{x,y,z}_ab>"
-#endif
-    do istate=1,state_list%size
-       isector = es_return_sector(state_list,istate)
-       Ei      = es_return_energy(state_list,istate)
-       v_state    =  es_return_cvec(state_list,istate)
-       !
-#ifdef _DEBUG
-       if(ed_verbose>3)write(Logfile,"(A)")&
-            "DEBUG observables_nonsu2: get contribution from state:"//str(istate)
-#endif
-       !
-       peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
-       peso = peso/zeta_function
-       !
-       if(Mpimaster)call build_sector(isector,sectorI)
-       !
-       !<S_ab>  :=   <C^+_{a,up}C_{b,up} + C^+_{a,dw}C_{b,dw}>
-       !<T^z_ab>:=   <C^+_{a,up}C_{b,up} - C^+_{a,dw}C_{b,dw}>
-       ! O_uu  = a_up + b_up
-       ! O_dd  = a_dw + b_dw
-       !|v_up> = O_uu|v>
-       !|v_dw> = O_dd|v> 
-       ! Theta_uu = <v_up|v_up>
-       ! Theta_dd = <v_dw|v_dw>
-       do iorb=1,Norb
-          do jorb=iorb+1,Norb
-             !
-             !|v_up> = (C_aup + C_bup)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[1,1],isector,jsector)
-                theta_upup(iorb,jorb) = theta_upup(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                deallocate(vvinit)
-             endif
-             !
-             !|v_dw> = (C_adw + C_bdw)|>
-             jsector = getCsector(1,2,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[2,2],isector,jsector)
-                theta_dwdw(iorb,jorb) = theta_dwdw(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                deallocate(vvinit)
-             endif
-          enddo
-       enddo
-       !
-       !<T^x_ab>:=   <C^+_{a,up}C_{b,dw} + C^+_{a,dw}C_{b,up}>
-       ! O_ud  = a_up + b_dw
-       ! O_du  = a_dw + b_up
-       !|v_ud> = O_ud|v>
-       !|v_du> = O_du|v> 
-       ! Theta_ud = <v_ud|v_ud>
-       ! Theta_du = <v_du|v_du>       
-       do iorb=1,Norb
-          do jorb=iorb+1,Norb
-             !
-             !|v_ud> = (C_aup + C_bdw)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[1,2],isector,jsector)
-                theta_updw(iorb,jorb) = theta_updw(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                deallocate(vvinit)
-             endif
-             !
-             !|v_du> = (C_adw + C_bup)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[2,1],isector,jsector)
-                theta_dwup(iorb,jorb) = theta_dwup(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                deallocate(vvinit)
-             endif
-          enddo
-       enddo
-       !
-       !<T^y_ab>:= -i<C^+_{a,up}C_{b,dw} - C^+_{a,dw}C_{b,up}>
-       ! K_ud  = a_up - i*b_dw
-       ! K_du  = a_dw - i*b_up
-       !|w_ud> = K_ud|v>
-       !|w_du> = K_du|v> 
-       ! Omega_ud = <v_ud|v_ud>
-       ! Omega_du = <v_du|v_du>    
-       do iorb=1,Norb
-          do jorb=iorb+1,Norb
-             !|w_ud> = (C_aup - xi*C_bdw)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,-xi],[-1,-1],[iorb,jorb],[1,2],isector,jsector)
-                omega_updw(iorb,jorb) = omega_updw(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                if(allocated(vvinit))deallocate(vvinit)
-             endif
-             !
-             !|w_du> = (C_adw - i*C_bup)|>
-             jsector = getCsector(1,1,isector)
-             if(jsector/=0)then
-                vvinit = apply_Cops(v_state,[one,-xi],[-1,-1],[iorb,jorb],[2,1],isector,jsector)
-                omega_dwup(iorb,jorb) = omega_dwup(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                if(allocated(vvinit))deallocate(vvinit)
-             endif
-             !
-          enddo
-       enddo
-       !
-       if(allocated(v_state))deallocate(v_state)
-       !
-    enddo
-    ! <S_ab>  = Theta_uu + Theta_dd - n_a - n_b
-    ! <T^z_ab>= Theta_uu - Theta_dd - m_a - m_b
-    ! <T^x_ab>= Theta_ud + Theta_du - n_a - n_b
-    ! <T^y_ab>= Omega_ud - Omega_du - m_a - m_b
-    if(MpiMaster)then
-       do iorb=1,Norb
-          do jorb=iorb+1,Norb
-             exct_s0(iorb,jorb) = theta_upup(iorb,jorb) + theta_dwdw(iorb,jorb) - dens(iorb) - dens(jorb)
-             exct_tz(iorb,jorb) = theta_upup(iorb,jorb) - theta_dwdw(iorb,jorb) - magZ(iorb) - magZ(jorb)
-             exct_tx(iorb,jorb) = theta_updw(iorb,jorb) + theta_dwup(iorb,jorb) - dens(iorb) - dens(jorb)
-             exct_ty(iorb,jorb) = omega_updw(iorb,jorb) - omega_dwup(iorb,jorb) - magZ(iorb) + magZ(jorb)
-          enddo
-       enddo
-    endif
 
     !SINGLE PARTICLE IMPURITY DENSITY MATRIX
 #ifdef _DEBUG
@@ -437,7 +269,8 @@ contains
     do istate=1,state_list%size
        isector = es_return_sector(state_list,istate)
        Ei      = es_return_energy(state_list,istate)
-       v_state    =  es_return_cvec(state_list,istate)
+       !full vector on every rank: each rank sums over its share of states
+       v_state    =  es_return_cvec(state_list,istate,all=.true.)
        !
 #ifdef _DEBUG
        if(ed_verbose>3)write(Logfile,"(A)")&
@@ -447,13 +280,13 @@ contains
        peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
        peso = peso/zeta_function
        !
-       if(Mpimaster)then
           call build_sector(isector,sectorI)
+          call es_mpi_range(sectorI%Dim,istart,iend)
           !Diagonal densities
           do ispin=1,Nspin
              do iorb=1,Norb
                 isite=iorb + (ispin-1)*Norb
-                do m=1,sectorI%Dim
+                do m=istart,iend
                    iph  = (m-1)/(sectorI%DimEl)+1
                    i_el = mod(m-1,sectorI%DimEl)+1
                    i  = sectorI%H(1)%map(i_el)
@@ -476,7 +309,7 @@ contains
                       ! endif
                       isite=iorb + (ispin-1)*Norb
                       jsite=jorb + (jspin-1)*Norb
-                      do m=1,sectorI%Dim
+                      do m=istart,iend
                          iph  = (m-1)/(sectorI%DimEl)+1
                          i_el = mod(m-1,sectorI%DimEl)+1
                          i  = sectorI%H(1)%map(i_el)
@@ -496,7 +329,7 @@ contains
                 enddo
              enddo
           enddo
-          do i=1,sectorI%Dim
+          do i=istart,iend
             iph  = (i-1)/(sectorI%DimEl)+1
             i_el = mod(i-1,sectorI%DimEl)+1
             m  = sectorI%H(1)%map(i_el)
@@ -526,9 +359,53 @@ contains
             enddo
           enddo
           call delete_sector(sectorI)
-       endif
        if(allocated(v_state))deallocate(v_state)
     enddo
+    call ed_allreduce_sum(single_particle_density_matrix)
+    call ed_allreduce_sum(full_denmat)
+    !
+    !<Sx>, <Sy> AND EXCITON OPs <S_ab>, <T^x,y,z_ab> FROM THE IMPURITY BLOCK OF full_denmat
+    !G(s,s',a,b) = full_denmat(s,s',a,b) = <C^+_{a,s} C_{b,s'}> (impurity orbitals come first).
+    !The norms |(x C_{a,s} + y C_{b,s'})|v>|^2, previously computed with apply_Cops on the
+    !master, are  |x|^2 n_{a,s} + |y|^2 n_{b,s'} + 2 Re[ conjg(x) y G(s,s',a,b) ].
+    do iorb=1,Norb
+       !(C_up + C_dw)|v>
+       magx(iorb) = dens_up(iorb) + dens_dw(iorb) + 2d0*dreal(full_denmat(1,2,iorb,iorb))
+       !(C_dw + i*C_up)|v>
+       magy(iorb) = dens_dw(iorb) + dens_up(iorb) + 2d0*dreal(xi*full_denmat(2,1,iorb,iorb))
+       do jorb=iorb+1,Norb
+          !(C_aup + C_bup)|v>, (C_adw + C_bdw)|v>
+          theta_upup(iorb,jorb) = dens_up(iorb) + dens_up(jorb) + 2d0*dreal(full_denmat(1,1,iorb,jorb))
+          theta_dwdw(iorb,jorb) = dens_dw(iorb) + dens_dw(jorb) + 2d0*dreal(full_denmat(2,2,iorb,jorb))
+          !(C_aup + C_bdw)|v>, (C_adw + C_bup)|v>
+          theta_updw(iorb,jorb) = dens_up(iorb) + dens_dw(jorb) + 2d0*dreal(full_denmat(1,2,iorb,jorb))
+          theta_dwup(iorb,jorb) = dens_dw(iorb) + dens_up(jorb) + 2d0*dreal(full_denmat(2,1,iorb,jorb))
+          !(C_aup - i*C_bdw)|v>, (C_adw - i*C_bup)|v>
+          omega_updw(iorb,jorb) = dens_up(iorb) + dens_dw(jorb) + 2d0*dreal(-xi*full_denmat(1,2,iorb,jorb))
+          omega_dwup(iorb,jorb) = dens_dw(iorb) + dens_up(jorb) + 2d0*dreal(-xi*full_denmat(2,1,iorb,jorb))
+       enddo
+    enddo
+    !So we have:
+    if(MpiMaster)then
+       !<Sx> = <(CDG_UP + CDG_DW)(C_UP + C_DW)> - <N_UP> - <N_DW>
+       magx = magx - dens_up - dens_dw
+       !<Sy> = <(-i*CDG_UP + CDG_DW)(i*C_UP + C_DW)> - <N_UP> - <N_DW 
+       magy = magy - dens_up - dens_dw
+    endif
+    ! <S_ab>  = Theta_uu + Theta_dd - n_a - n_b
+    ! <T^z_ab>= Theta_uu - Theta_dd - m_a - m_b
+    ! <T^x_ab>= Theta_ud + Theta_du - n_a - n_b
+    ! <T^y_ab>= Omega_ud - Omega_du - m_a - m_b
+    if(MpiMaster)then
+       do iorb=1,Norb
+          do jorb=iorb+1,Norb
+             exct_s0(iorb,jorb) = theta_upup(iorb,jorb) + theta_dwdw(iorb,jorb) - dens(iorb) - dens(jorb)
+             exct_tz(iorb,jorb) = theta_upup(iorb,jorb) - theta_dwdw(iorb,jorb) - magZ(iorb) - magZ(jorb)
+             exct_tx(iorb,jorb) = theta_updw(iorb,jorb) + theta_dwup(iorb,jorb) - dens(iorb) - dens(jorb)
+             exct_ty(iorb,jorb) = omega_updw(iorb,jorb) - omega_dwup(iorb,jorb) - magZ(iorb) + magZ(jorb)
+          enddo
+       enddo
+    endif
 #ifdef _DEBUG
     if(ed_verbose>2)write(Logfile,"(A)")""
 #endif
@@ -632,6 +509,7 @@ subroutine local_energy_nonsu2()
   real(8),dimension(Norb)         :: nup,ndw
   real(8),dimension(Nspin,Norb)   :: eloc,emf
   integer                         :: iline
+  integer                         :: istart,iend
   !
 #ifdef _DEBUG
   write(Logfile,"(A)")"DEBUG local_energy_nonsu2"
@@ -659,7 +537,7 @@ subroutine local_energy_nonsu2()
   do istate=1,state_list%size
      isector = es_return_sector(state_list,istate)
      Ei      = es_return_energy(state_list,istate)
-     v_state    =  es_return_cvec(state_list,istate)
+     v_state    =  es_return_cvec(state_list,istate,all=.true.)
      !
 #ifdef _DEBUG
      if(ed_verbose>3)write(Logfile,"(A)")&
@@ -669,10 +547,11 @@ subroutine local_energy_nonsu2()
      peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
      peso = peso/zeta_function
      !
-     if(Mpimaster)then
+     !
         !
         call build_sector(isector,sectorI)
-        do i=1,sectorI%Dim
+        call es_mpi_range(sectorI%Dim,istart,iend)
+        do i=istart,iend
            iph  = (i-1)/(sectorI%DimEl)+1
            i_el = mod(i-1,sectorI%DimEl)+1
            gs_weight=peso*abs(v_state(i))**2
@@ -978,7 +857,7 @@ subroutine local_energy_nonsu2()
            !
         enddo
         call delete_sector(sectorI)
-     endif
+     !
      !
      if(allocated(v_state))deallocate(v_state)
      !
@@ -987,6 +866,15 @@ subroutine local_energy_nonsu2()
 #ifdef _DEBUG
   write(Logfile,"(A)")""
 #endif
+  call ed_allreduce_sum(ed_Epot)
+  call ed_allreduce_sum(ed_Eknot)
+  call ed_allreduce_sum(ed_Ehartree)
+  call ed_allreduce_sum(ed_Dust)
+  call ed_allreduce_sum(ed_Dund)
+  call ed_allreduce_sum(ed_Dse)
+  call ed_allreduce_sum(ed_Dph)
+  call ed_allreduce_sum(ed_Eeph)
+  call ed_allreduce_sum(ed_Eph)
 #ifdef _MPI
   if(MpiStatus)then
      call Bcast_MPI(MpiComm,ed_Epot)
