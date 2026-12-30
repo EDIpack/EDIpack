@@ -604,6 +604,7 @@ contains
     integer,dimension(:),allocatable :: Counts,Offset
     integer                          :: MpiSize,MpiIerr
     logical                          :: MpiMaster
+    integer                          :: Nblk
     !
 #ifdef _DEBUG
     if(ed_verbose>4)write(Logfile,"(A)")"DEBUG d_scatter_vector_MPI: scatter v into vloc"
@@ -614,6 +615,10 @@ contains
     !
     MpiSize   = get_size_MPI(MpiComm)
     MpiMaster = get_master_MPI(MpiComm)
+    !Local layout of the distributed vector. ED_NORMAL splits each phonon block over the ranks
+    !(local chunk = [iph=1 part][iph=2 part]...), ED_NONSU2 and ED_SUPERC split the full
+    !sector contiguously (see vecDim_Hv_sector_*): there the vector is a single block.
+    Nblk = DimPh ; if(ed_mode/="normal")Nblk = 1
     !
     Nloc = size(Vloc)
     N = 0
@@ -624,7 +629,7 @@ contains
     allocate(Offset(0:MpiSize-1)) ; Offset=0
     !
     !Get Counts;
-    call MPI_AllGather(Nloc/DimPh,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
+    call MPI_AllGather(Nloc/Nblk,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
     !
     !Get Offset:
     Offset(0)=0
@@ -633,18 +638,18 @@ contains
     enddo
     !
     Vloc=0d0
-    do iph=1,Dimph
+    do iph=1,Nblk
        if(MpiMaster)then
-          v_start = 1 + (iph-1)*(N/Dimph)
-          v_end = iph*(N/Dimph)
+          v_start = 1 + (iph-1)*(N/Nblk)
+          v_end = iph*(N/Nblk)
        else
           v_start = 1
           v_end = 1
        endif
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
+       vloc_start = 1 + (iph-1)*(Nloc/Nblk)
+       vloc_end = iph*(Nloc/Nblk)
        call MPI_Scatterv(V(v_start:v_end),Counts,Offset,MPI_DOUBLE_PRECISION,&
-            Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_PRECISION,0,MpiComm,MpiIerr)
+            Vloc(vloc_start:vloc_end),Nloc/Nblk,MPI_DOUBLE_PRECISION,0,MpiComm,MpiIerr)
     enddo
     !
     return
@@ -659,6 +664,7 @@ contains
     integer,dimension(:),allocatable :: Counts,Offset
     integer                          :: MpiSize,MpiIerr
     logical                          :: MpiMaster
+    integer                          :: Nblk
     !
 #ifdef _DEBUG
     if(ed_verbose>4)write(Logfile,"(A)")"DEBUG c_scatter_vector_MPI: scatter v into vloc"
@@ -669,6 +675,10 @@ contains
     !
     MpiSize   = get_size_MPI(MpiComm)
     MpiMaster = get_master_MPI(MpiComm)
+    !Local layout of the distributed vector. ED_NORMAL splits each phonon block over the ranks
+    !(local chunk = [iph=1 part][iph=2 part]...), ED_NONSU2 and ED_SUPERC split the full
+    !sector contiguously (see vecDim_Hv_sector_*): there the vector is a single block.
+    Nblk = DimPh ; if(ed_mode/="normal")Nblk = 1
     !
     Nloc = size(Vloc)
     N = 0
@@ -679,7 +689,7 @@ contains
     allocate(Offset(0:MpiSize-1)) ; Offset=0
     !
     !Get Counts;
-    call MPI_AllGather(Nloc/DimPh,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
+    call MPI_AllGather(Nloc/Nblk,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
     !
     !Get Offset:
     Offset(0)=0
@@ -688,18 +698,18 @@ contains
     enddo
     !
     Vloc=zero
-    do iph=1,Dimph
+    do iph=1,Nblk
        if(MpiMaster)then
-          v_start = 1 + (iph-1)*(N/Dimph)
-          v_end = iph*(N/Dimph)
+          v_start = 1 + (iph-1)*(N/Nblk)
+          v_end = iph*(N/Nblk)
        else
           v_start = 1
           v_end = 1
        endif
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
+       vloc_start = 1 + (iph-1)*(Nloc/Nblk)
+       vloc_end = iph*(Nloc/Nblk)
        call MPI_Scatterv(V(v_start:v_end),Counts,Offset,MPI_DOUBLE_COMPLEX,&
-            Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_COMPLEX,0,MpiComm,MpiIerr)
+            Vloc(vloc_start:vloc_end),Nloc/Nblk,MPI_DOUBLE_COMPLEX,0,MpiComm,MpiIerr)
     enddo
     !
     return
@@ -762,6 +772,7 @@ contains
     integer,dimension(:),allocatable :: Counts,Offset
     integer                          :: MpiSize,MpiIerr
     logical                          :: MpiMaster
+    integer                          :: Nblk
     !
 #ifdef _DEBUG
     if(ed_verbose>4)write(Logfile,"(A)")"DEBUG d_gather_basis_MPI: gather  v"
@@ -772,6 +783,10 @@ contains
     !
     MpiSize   = get_size_MPI(MpiComm)
     MpiMaster = get_master_MPI(MpiComm)
+    !Local layout of the distributed vector. ED_NORMAL splits each phonon block over the ranks
+    !(local chunk = [iph=1 part][iph=2 part]...), ED_NONSU2 and ED_SUPERC split the full
+    !sector contiguously (see vecDim_Hv_sector_*): there the vector is a single block.
+    Nblk = DimPh ; if(ed_mode/="normal")Nblk = 1
     !
     Nloc = size(Vloc)
     N = 0
@@ -782,7 +797,7 @@ contains
     allocate(Offset(0:MpiSize-1)) ; Offset=0
     !
     !Get Counts;
-    call MPI_AllGather(Nloc/Dimph,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
+    call MPI_AllGather(Nloc/Nblk,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
     !
     !Get Offset:
     Offset(0)=0
@@ -790,18 +805,18 @@ contains
        Offset(i) = Offset(i-1) + Counts(i-1)
     enddo
     !
-    do iph=1,Dimph
+    do iph=1,Nblk
        if(MpiMaster)then
-          v_start = 1 + (iph-1)*(N/Dimph)
-          v_end = iph*(N/Dimph)
+          v_start = 1 + (iph-1)*(N/Nblk)
+          v_end = iph*(N/Nblk)
        else
           v_start = 1
           v_end = 1
        endif
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
+       vloc_start = 1 + (iph-1)*(Nloc/Nblk)
+       vloc_end = iph*(Nloc/Nblk)
        !
-       call MPI_Gatherv(Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_PRECISION,&
+       call MPI_Gatherv(Vloc(vloc_start:vloc_end),Nloc/Nblk,MPI_DOUBLE_PRECISION,&
             V(v_start:v_end),Counts,Offset,MPI_DOUBLE_PRECISION,0,MpiComm,MpiIerr)
     enddo
     !
@@ -817,6 +832,7 @@ contains
     integer,dimension(:),allocatable :: Counts,Offset
     integer                          :: MpiSize,MpiIerr
     logical                          :: MpiMaster
+    integer                          :: Nblk
     !
 #ifdef _DEBUG
     if(ed_verbose>4)write(Logfile,"(A)")"DEBUG c_gather_basis_MPI: gather  v"
@@ -827,6 +843,10 @@ contains
     !
     MpiSize   = get_size_MPI(MpiComm)
     MpiMaster = get_master_MPI(MpiComm)
+    !Local layout of the distributed vector. ED_NORMAL splits each phonon block over the ranks
+    !(local chunk = [iph=1 part][iph=2 part]...), ED_NONSU2 and ED_SUPERC split the full
+    !sector contiguously (see vecDim_Hv_sector_*): there the vector is a single block.
+    Nblk = DimPh ; if(ed_mode/="normal")Nblk = 1
     !
     Nloc = size(Vloc)
     N = 0
@@ -837,7 +857,7 @@ contains
     allocate(Offset(0:MpiSize-1)) ; Offset=0
     !
     !Get Counts;
-    call MPI_AllGather(Nloc/Dimph,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
+    call MPI_AllGather(Nloc/Nblk,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
     !
     !Get Offset:
     Offset(0)=0
@@ -845,18 +865,18 @@ contains
        Offset(i) = Offset(i-1) + Counts(i-1)
     enddo
     !
-    do iph=1,Dimph
+    do iph=1,Nblk
        if(MpiMaster)then
-          v_start = 1 + (iph-1)*(N/Dimph)
-          v_end = iph*(N/Dimph)
+          v_start = 1 + (iph-1)*(N/Nblk)
+          v_end = iph*(N/Nblk)
        else
           v_start = 1
           v_end = 1
        endif
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
+       vloc_start = 1 + (iph-1)*(Nloc/Nblk)
+       vloc_end = iph*(Nloc/Nblk)
        !
-       call MPI_Gatherv(Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_COMPLEX,&
+       call MPI_Gatherv(Vloc(vloc_start:vloc_end),Nloc/Nblk,MPI_DOUBLE_COMPLEX,&
             V(v_start:v_end),Counts,Offset,MPI_DOUBLE_COMPLEX,0,MpiComm,MpiIerr)
     enddo
     !
@@ -875,6 +895,7 @@ contains
     integer,dimension(:),allocatable :: Counts,Offset
     integer                          :: MpiSize,MpiIerr
     logical                          :: MpiMaster
+    integer                          :: Nblk
     !
 #ifdef _DEBUG
     if(ed_verbose>4)write(Logfile,"(A)")"DEBUG d_allgather_basis_MPI: allgather v"
@@ -885,6 +906,10 @@ contains
     !
     MpiSize   = get_size_MPI(MpiComm)
     MpiMaster = get_master_MPI(MpiComm)
+    !Local layout of the distributed vector. ED_NORMAL splits each phonon block over the ranks
+    !(local chunk = [iph=1 part][iph=2 part]...), ED_NONSU2 and ED_SUPERC split the full
+    !sector contiguously (see vecDim_Hv_sector_*): there the vector is a single block.
+    Nblk = DimPh ; if(ed_mode/="normal")Nblk = 1
     !
     Nloc = size(Vloc)
     N    = 0
@@ -895,7 +920,7 @@ contains
     allocate(Offset(0:MpiSize-1)) ; Offset=0
     !
     !Get Counts;
-    call MPI_AllGather(Nloc/Dimph,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
+    call MPI_AllGather(Nloc/Nblk,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
     !
     !Get Offset:
     Offset(0)=0
@@ -904,12 +929,12 @@ contains
     enddo
     !
     V = 0d0
-    do iph=1,Dimph
-       v_start = 1 + (iph-1)*(N/Dimph)
-       v_end = iph*(N/Dimph)
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
-       call MPI_AllGatherv(Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_PRECISION,&
+    do iph=1,Nblk
+       v_start = 1 + (iph-1)*(N/Nblk)
+       v_end = iph*(N/Nblk)
+       vloc_start = 1 + (iph-1)*(Nloc/Nblk)
+       vloc_end = iph*(Nloc/Nblk)
+       call MPI_AllGatherv(Vloc(vloc_start:vloc_end),Nloc/Nblk,MPI_DOUBLE_PRECISION,&
             V(v_start:v_end),Counts,Offset,MPI_DOUBLE_PRECISION,MpiComm,MpiIerr)
     enddo
     !
@@ -925,6 +950,7 @@ contains
     integer,dimension(:),allocatable :: Counts,Offset
     integer                          :: MpiSize,MpiIerr
     logical                          :: MpiMaster
+    integer                          :: Nblk
     !
 #ifdef _DEBUG
     if(ed_verbose>4)write(Logfile,"(A)")"DEBUG c_allgather_basis_MPI: allgather v"
@@ -935,6 +961,10 @@ contains
     !
     MpiSize   = get_size_MPI(MpiComm)
     MpiMaster = get_master_MPI(MpiComm)
+    !Local layout of the distributed vector. ED_NORMAL splits each phonon block over the ranks
+    !(local chunk = [iph=1 part][iph=2 part]...), ED_NONSU2 and ED_SUPERC split the full
+    !sector contiguously (see vecDim_Hv_sector_*): there the vector is a single block.
+    Nblk = DimPh ; if(ed_mode/="normal")Nblk = 1
     !
     Nloc = size(Vloc)
     N    = 0
@@ -945,7 +975,7 @@ contains
     allocate(Offset(0:MpiSize-1)) ; Offset=0
     !
     !Get Counts;
-    call MPI_AllGather(Nloc/Dimph,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
+    call MPI_AllGather(Nloc/Nblk,1,MPI_INTEGER,Counts,1,MPI_INTEGER,MpiComm,MpiIerr)
     !
     !Get Offset:
     Offset(0)=0
@@ -954,12 +984,12 @@ contains
     enddo
     !
     V = zero
-    do iph=1,Dimph
-       v_start = 1 + (iph-1)*(N/Dimph)
-       v_end = iph*(N/Dimph)
-       vloc_start = 1 + (iph-1)*(Nloc/Dimph)
-       vloc_end = iph*(Nloc/Dimph)
-       call MPI_AllGatherv(Vloc(vloc_start:vloc_end),Nloc/DimPh,MPI_DOUBLE_COMPLEX,&
+    do iph=1,Nblk
+       v_start = 1 + (iph-1)*(N/Nblk)
+       v_end = iph*(N/Nblk)
+       vloc_start = 1 + (iph-1)*(Nloc/Nblk)
+       vloc_end = iph*(Nloc/Nblk)
+       call MPI_AllGatherv(Vloc(vloc_start:vloc_end),Nloc/Nblk,MPI_DOUBLE_COMPLEX,&
             V(v_start:v_end),Counts,Offset,MPI_DOUBLE_COMPLEX,MpiComm,MpiIerr)
     enddo
     !
