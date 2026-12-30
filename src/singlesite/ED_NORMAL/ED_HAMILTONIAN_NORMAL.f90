@@ -87,7 +87,7 @@ contains
     endif
     if(MpiStatus.and.ed_total_ud.and.(method==HXV_DIRECT.or.method==HXV_STORED))then
        call build_spin_maps()
-       if(ed_hxv=="direct_halo")call build_halo_MPI()
+       if(ed_hxv=="halo")call build_halo_MPI()
     endif
     select case(method)
     case(HXV_DENSE)

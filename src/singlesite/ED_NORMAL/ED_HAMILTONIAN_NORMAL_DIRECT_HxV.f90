@@ -328,7 +328,7 @@ contains
        call vector_transpose_MPI(MpiComm,DimUp,DimDw,Vin(i_start:i_end),vt) !Vin^T --> Vt
        include "direct_mpi/HxV_dw.f90"
        !
-       if(ed_hxv=="direct_halo")then
+       if(ed_hxv=="halo")then
           call apply_halo_MPI(iph,vin,Hv)
        else
           call apply_spin_MPI(iph,vin,Hv,vt,Hvt)

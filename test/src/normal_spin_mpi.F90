@@ -1,8 +1,10 @@
 ! Compare all distributed products to serial Fock rows on each rank.
-! Use a normal bath with Norb=3, Nbath=1, Nspin=1, ED_TOTAL_UD=T.
+! Use Norb=3, Nspin=1, ED_TOTAL_UD=T and Ns=6 for every bath.
+! Set Nbath=3 for hybrid or Nbath=1 for normal, replica and general.
 ! Run with NPH=0 and NPH=2. Define _CMPLX_NORMAL for complex builds.
 program normal_spin_mpi
   use EDIPACK, only: ed_init_solver,ed_read_input,ed_get_bath_dimension,ed_set_hloc,ed_hxv
+  use EDIPACK, only: ed_set_Hreplica,ed_set_Hgeneral
   use ED_INPUT_VARS, only: Norb,Nbath,Nspin,ed_total_ud,bath_type,g_ph
   use ED_VARS_GLOBAL, only: ed_set_mpicomm,spHtimesV_p,MpiFock,Jx_internal,Jp_internal,&
        mpiIshift,DimPh,coulomb_sundry,coulomb_matrix_element
@@ -18,7 +20,8 @@ program normal_spin_mpi
   integer              :: i,n,sec,k,rank,ierr,j,trial,method,p,m,lo,ng
   real(8),allocatable  :: bath(:)
   real(8)              :: err,globalerr
-  complex(8)           :: h(1,1,3,3)
+  complex(8)           :: h(1,1,3,3),basis(1,1,3,3,2)
+  real(8)              :: lambda(1,2)
 #ifdef _CMPLX_NORMAL
   complex(8),allocatable :: x(:),y(:),ref(:),full(:)
 #else
@@ -29,9 +32,22 @@ program normal_spin_mpi
   call MPI_Comm_rank(MPI_COMM_WORLD,rank,ierr)
   if(ierr/=MPI_SUCCESS)error stop "normal_spin_mpi: rank"
   call ed_read_input("inputED.in")
-  if(Norb/=3.or.Nbath/=1.or.Nspin/=1.or..not.ed_total_ud.or.bath_type/="normal")&
+  if(Norb/=3.or.Nspin/=1.or..not.ed_total_ud.or.Nbath/=merge(3,1,bath_type=="hybrid"))&
        error stop "normal_spin_mpi: invalid geometry"
-  allocate(bath(ed_get_bath_dimension()))
+  if(bath_type=="replica".or.bath_type=="general")then
+     basis = 0d0
+     do i=1,3
+        basis(1,1,i,i,1) = 1d0
+     enddo
+     basis(1,1,1,3,2) = 1d0
+     basis(1,1,3,1,2) = 1d0
+     lambda(1,:) = [-0.31d0,0.12d0]
+     if(bath_type=="replica")call ed_set_Hreplica(basis,lambda)
+     if(bath_type=="general")call ed_set_Hgeneral(basis,lambda)
+     allocate(bath(ed_get_bath_dimension(2)))
+  else
+     allocate(bath(ed_get_bath_dimension()))
+  endif
   call ed_init_solver(bath)
   h = 0d0
   do i=1,3
@@ -75,7 +91,7 @@ program normal_spin_mpi
      do method=1,3
         if(method==1)ed_hxv = "direct"
         if(method==2)ed_hxv = "sparse"
-        if(method==3)ed_hxv = "direct_halo"
+        if(method==3)ed_hxv = "halo"
         err = 0d0
         ! Six ranks split the last impurity triplet over three owners.
         do k=0,4

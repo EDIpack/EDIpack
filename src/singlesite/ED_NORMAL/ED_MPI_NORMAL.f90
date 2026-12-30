@@ -44,6 +44,17 @@ contains
   integer function normal_HxV_method(dense) result(method)
     logical,intent(in) :: dense
     !
+    ! Check programmatic selections as well as file input. A real
+    ! product would silently discard imaginary displacement terms.
+    if(ed_hxv=="halo")then
+       if(.not.ed_total_ud)error stop "normal_HxV_method: halo requires ED_TOTAL_UD=T"
+#ifndef _CMPLX_NORMAL
+       if(Nph>0)then
+          if(any(aimag(g_ph)/=0d0))&
+               error stop "normal_HxV_method: complex g_ph requires CMPLX_NORMAL=ON"
+       endif
+#endif
+    endif
     method = HXV_DENSE
     if(dense)return
     select case(ed_hxv)
@@ -52,7 +63,7 @@ contains
        method = HXV_STORED
        if(nonlocal_sector_normal().or.(ed_total_ud.and.Nph>0))&
             method = HXV_FACTORIZED
-    case("direct","direct_halo")
+    case("direct","halo")
        method = HXV_DIRECT
     case("sparse")
        method = HXV_STORED

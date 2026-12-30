@@ -18,7 +18,7 @@ MODULE ED_NORMAL_SPIN_MPI
   ! entries. Call collectively before the shared inverse transpose.
   public :: apply_spin_MPI
   !
-  ! For direct_halo, build the remote column plan once after the
+  ! For halo, build the remote column plan once after the
   ! signed maps. Call apply_halo_MPI for each input n=1..DimPh on
   ! all active ranks. Vin and Hv contain DimUp*mpiQdw*DimPh local
   ! entries. Accumulate into owned rows only. Invalid sizes, owners
@@ -218,7 +218,7 @@ contains
     complex(8),intent(inout)        :: Hv(:)
     integer,parameter               :: dtype=MPI_DOUBLE_COMPLEX
 #else
-    real(8),intent(in),target       :: vin(:)
+    real(8),intent(in),target,contiguous :: vin(:)
     real(8),intent(inout)           :: Hv(:)
     integer,parameter               :: dtype=MPI_DOUBLE_PRECISION
 #endif
