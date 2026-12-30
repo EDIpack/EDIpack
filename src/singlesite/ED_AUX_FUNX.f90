@@ -167,6 +167,24 @@ MODULE ED_AUX_FUNX
   public :: allgather_vector_MPI
 #endif
 
+  interface ed_allreduce_sum
+     !
+     ! In-place sum over the ranks of :f:var:`MpiComm` (no-op without MPI or
+     ! when MPI is not active). Used to reduce accumulators of observables
+     ! computed on a share of the basis states by every rank.
+     !
+     module procedure :: ed_allreduce_sum_d0
+     module procedure :: ed_allreduce_sum_d1
+     module procedure :: ed_allreduce_sum_d2
+     module procedure :: ed_allreduce_sum_d3
+     module procedure :: ed_allreduce_sum_c0
+     module procedure :: ed_allreduce_sum_c1
+     module procedure :: ed_allreduce_sum_c2
+     module procedure :: ed_allreduce_sum_c3
+     module procedure :: ed_allreduce_sum_c4
+  end interface ed_allreduce_sum
+  public :: ed_allreduce_sum
+
 
 contains
 
@@ -1730,6 +1748,98 @@ end function check_diag_impHloc
     write(unit_,"(A4)",advance="no")"> - "
     write(unit_,fmt,advance="yes")i
   end subroutine print_state_vector_int
+
+
+  !In-place MPI sum reductions (see interface ed_allreduce_sum)
+  subroutine ed_allreduce_sum_d0(A)
+    real(8),intent(inout) :: A
+    real(8) :: tmp
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    tmp = A
+    call AllReduce_MPI(MpiComm,tmp,A)
+#endif
+  end subroutine ed_allreduce_sum_d0
+
+  subroutine ed_allreduce_sum_d1(A)
+    real(8),dimension(:),intent(inout) :: A
+    real(8),dimension(:),allocatable :: tmp
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    tmp = A
+    call AllReduce_MPI(MpiComm,tmp,A)
+#endif
+  end subroutine ed_allreduce_sum_d1
+
+  subroutine ed_allreduce_sum_d2(A)
+    real(8),dimension(:,:),intent(inout) :: A
+    real(8),dimension(:,:),allocatable :: tmp
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    tmp = A
+    call AllReduce_MPI(MpiComm,tmp,A)
+#endif
+  end subroutine ed_allreduce_sum_d2
+
+  subroutine ed_allreduce_sum_d3(A)
+    real(8),dimension(:,:,:),intent(inout) :: A
+    real(8),dimension(:,:,:),allocatable :: tmp
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    tmp = A
+    call AllReduce_MPI(MpiComm,tmp,A)
+#endif
+  end subroutine ed_allreduce_sum_d3
+
+  subroutine ed_allreduce_sum_c0(A)
+    complex(8),intent(inout) :: A
+    complex(8) :: tmp
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    tmp = A
+    call AllReduce_MPI(MpiComm,tmp,A)
+#endif
+  end subroutine ed_allreduce_sum_c0
+
+  subroutine ed_allreduce_sum_c1(A)
+    complex(8),dimension(:),intent(inout) :: A
+    complex(8),dimension(:),allocatable :: tmp
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    tmp = A
+    call AllReduce_MPI(MpiComm,tmp,A)
+#endif
+  end subroutine ed_allreduce_sum_c1
+
+  subroutine ed_allreduce_sum_c2(A)
+    complex(8),dimension(:,:),intent(inout) :: A
+    complex(8),dimension(:,:),allocatable :: tmp
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    tmp = A
+    call AllReduce_MPI(MpiComm,tmp,A)
+#endif
+  end subroutine ed_allreduce_sum_c2
+
+  subroutine ed_allreduce_sum_c3(A)
+    complex(8),dimension(:,:,:),intent(inout) :: A
+    complex(8),dimension(:,:,:),allocatable :: tmp
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    tmp = A
+    call AllReduce_MPI(MpiComm,tmp,A)
+#endif
+  end subroutine ed_allreduce_sum_c3
+
+  subroutine ed_allreduce_sum_c4(A)
+    complex(8),dimension(:,:,:,:),intent(inout) :: A
+    complex(8),dimension(:,:,:,:),allocatable :: tmp
+#ifdef _MPI
+    if(.not.MpiStatus)return
+    tmp = A
+    call AllReduce_MPI(MpiComm,tmp,A)
+#endif
+  end subroutine ed_allreduce_sum_c4
 
 
 END MODULE ED_AUX_FUNX
