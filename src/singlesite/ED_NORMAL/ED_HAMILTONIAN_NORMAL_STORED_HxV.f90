@@ -3,7 +3,8 @@ MODULE ED_HAMILTONIAN_NORMAL_STORED_HxV
   !Constructs each terms of the sector Hamiltonian storing them into different :f:var:`sparse_matrix` instances, implement the corresponding matrix-vector products using stored sparse matrices. 
   !
   USE ED_HAMILTONIAN_NORMAL_COMMON
-  USE ED_MPI, only: vector_transpose_MPI,collect_fock_MPI
+  USE ED_MPI, only: vector_transpose_MPI
+  USE ED_NORMAL_SPIN_MPI
   implicit none
   private
 
@@ -15,9 +16,6 @@ MODULE ED_HAMILTONIAN_NORMAL_STORED_HxV
   !>Sparse Mat-Vec product using stored sparse matrix
   public  :: spMatVec_normal_main
   public  :: spMatVec_normal_orbs
-  ! Local Up/Dw slices of length Nloc. Orbital mixing can move
-  ! down spins across ranks and shares the nonlocal Fock gather.
-  logical :: mixed_ph=.false.
   public  :: spMatVec_MPI_normal_main
   public  :: spMatVec_MPI_normal_orbs
 
@@ -57,6 +55,12 @@ contains
     !
     nonloc_condition = (Norb>1 .AND. (any((Jx_internal/=0d0)) .OR. any((Jp_internal/=0d0))))
     sundry_condition = allocated(coulomb_sundry)
+    ! Dense and serial products retain the full electronic CSR.
+    ! Iterative MPI stores the spin factors instead.
+    if(MpiStatus.and..not.present(Hmat))then
+       nonloc_condition = .false.
+       sundry_condition = .false.
+    endif
     either_condition = nonloc_condition .OR. sundry_condition
     !
 #ifdef _DEBUG
@@ -175,12 +179,7 @@ contains
 #endif
     include "stored/H_dw.f90"
     !
-    mixed_ph = .false.
     if(DimPh>1) then
-       ! The collective decision must agree even on empty rows.
-       do iorb=2,Norb
-          if(any(g_ph(:iorb-1,iorb)/=zero))mixed_ph = .true.
-       enddo
        !PHONON TERMS
 #ifdef _DEBUG
        if(ed_verbose>3)write(Logfile,"(A)")"DEBUG ed_buildH_NORMAL: stored/H_ph"
@@ -755,14 +754,6 @@ contains
     integer                          :: N
     integer                          :: i,iup,idw,j,jup,jdw,jj
     integer                          :: i_el,j_el,i_start,i_end
-    !local MPI
-    integer                          :: irank
-    logical                          :: nonloc_condition, sundry_condition, either_condition
-    !
-    nonloc_condition = (Norb>1 .AND. (any((Jx_internal/=0d0)) .OR. any((Jp_internal/=0d0))))
-    sundry_condition = allocated(coulomb_sundry)
-    either_condition = nonloc_condition .OR. sundry_condition
-    !
     ! if(MpiComm==Mpi_Comm_Null)return
     ! if(MpiComm==MPI_UNDEFINED)stop "spMatVec_mpi_cc ERROR: MpiComm = MPI_UNDEFINED"
     if(.not.MpiStatus)stop "spMatVec_mpi_normal_main ERROR: MpiStatus = F"
@@ -831,30 +822,12 @@ contains
              end do hxv_dw
           enddo
        end do
+       call apply_spin_MPI(iph,v,Hv,vt,Hvt)
        deallocate(vt) ; allocate(vt(DimUp*mpiQdw)) ; vt=0d0
        call vector_transpose_MPI(MpiComm,DimDw,DimUp,Hvt,vt)
        Hv(i_start:i_end) = Hv(i_start:i_end) + Vt
        deallocate(vt,Hvt)
     end do
-    !
-    !Non-Local:
-    if(either_condition.or.mixed_ph)then
-       if(MpiFock%parent/=MPI_COMM_NULL)then
-          ! Reuse the sector buffer for the nonlocal terms only.
-          call collect_fock_MPI(MpiFock,v)
-#ifdef _CMPLX_NORMAL
-          call move_alloc(MpiFock%cvec,vt)
-#else
-          call move_alloc(MpiFock%dvec,vt)
-#endif
-       else
-          N = Dim
-          !
-          allocate(vt(N)) ; vt = 0d0
-          call allgather_vector_MPI(MpiComm,v,vt)
-       endif
-       !
-    endif
     !
     if(DimPh>1)then
        do iph=1,DimPh
@@ -884,46 +857,14 @@ contains
 #endif                                                
                    ! CSR columns are global even for a density coupling.
                    j = spH0e_eph%row(i_el)%cols(j_el)
-                   if(mixed_ph)then
-                      j = j+(spH0ph_eph%row(iph)%cols(jj)-1)*DimUp*DimDw
-                      Hv(i) = Hv(i)+val*vt(j)
-                   else
-                      j = j-MpiIshift+(spH0ph_eph%row(iph)%cols(jj)-1)*DimUp*MpiQdw
-                      Hv(i) = Hv(i)+val*v(j)
-                   endif
+                   j = j-MpiIshift+(spH0ph_eph%row(iph)%cols(jj)-1)*DimUp*MpiQdw
+                   Hv(i) = Hv(i)+val*v(j)
                 enddo
              enddo
              !
           enddo
        enddo
     end if
-    !
-    if(either_condition)then
-       do i=1,Nloc
-          iph  = (i-1)/(DimUp*MpiQdw)  + 1
-          i_el = mod(i-1,DimUp*MpiQdw) + 1
-          matmul: do j_el=1,spH0nd%row(i_el)%Size
-#ifdef _CMPLX_NORMAL          
-             val = spH0nd%row(i_el)%cvals(j_el)
-#else             
-             val = spH0nd%row(i_el)%dvals(j_el)
-#endif                         
-             j = spH0nd%row(i_el)%cols(j_el) + (iph-1)*DimUp*DimDw
-             Hv(i) = Hv(i) + val*Vt(j)
-          enddo matmul
-       enddo
-    endif
-    if(either_condition.or.mixed_ph)then
-       if(MpiFock%parent/=MPI_COMM_NULL)then
-#ifdef _CMPLX_NORMAL
-          call move_alloc(vt,MpiFock%cvec)
-#else
-          call move_alloc(vt,MpiFock%dvec)
-#endif
-       else
-          deallocate(vt)
-       endif
-    endif
     !
   end subroutine spMatVec_mpi_normal_main
 

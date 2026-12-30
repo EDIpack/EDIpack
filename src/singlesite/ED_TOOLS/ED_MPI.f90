@@ -19,7 +19,8 @@ MODULE ED_MPI
   ! Split ncol Fock columns of width coefficients on parent.
   ! Each active rank owns at least required entries. Excluded ranks
   ! receive plan%comm=MPI_COMM_NULL. Invalid sizes stop.
-  ! is_complex selects the replicated cvec or dvec buffer.
+  ! replicate defaults to true. Set false for layout only, without
+  ! collect_fock_MPI. is_complex selects the replicated cvec or dvec buffer.
   ! Close collectively before changing the sector or freeing parent.
   public :: open_fock_MPI,close_fock_MPI
   ! Collect v(plan%nlocal) in Fock order on active ranks only.
@@ -97,10 +98,11 @@ contains
   ! Fock distribution and replicated vectors
   !####################################################################
 
-  subroutine open_fock_MPI(plan,parent,ncol,width,required,is_complex)
+  subroutine open_fock_MPI(plan,parent,ncol,width,required,is_complex,replicate)
     type(fock_distribution),intent(inout) :: plan
     integer,intent(in)                    :: parent,ncol,width,required
     logical,intent(in)                    :: is_complex
+    logical,optional,intent(in)           :: replicate
     integer                               :: np,rank,active,p,color,ierr,mincols
     !
     if(plan%parent/=MPI_COMM_NULL)error stop "open_fock_MPI: layout already active"
@@ -130,6 +132,9 @@ contains
     enddo
     plan%nlocal = plan%counts(rank)
     plan%shift = plan%displs(rank)
+    if(present(replicate))then
+       if(.not.replicate)return
+    endif
     if(is_complex)then
        allocate(plan%cvec(width*ncol))
     else

@@ -6,6 +6,7 @@ MODULE ED_HAMILTONIAN_NORMAL
   USE ED_HAMILTONIAN_NORMAL_STORED_HxV
   USE ED_HAMILTONIAN_NORMAL_DIRECT_HxV
   !
+  USE ED_NORMAL_SPIN_MPI
   USE ED_MPI_NORMAL
   USE ED_HAMILTONIAN_NORMAL_FACTORIZED_HxV
   USE ED_BLOCKS
@@ -84,6 +85,8 @@ contains
        if(profiling)call profile_stop(p_build)
        return
     endif
+    if(MpiStatus.and.ed_total_ud.and.(method==HXV_DIRECT.or.method==HXV_STORED))&
+         call build_spin_maps()
     select case(method)
     case(HXV_DENSE)
        if(ed_total_ud)then
@@ -168,6 +171,7 @@ contains
           if(normal_comm/=MPI_COMM_NULL)call delete_normal_factors_MPI()
        endif
     end select
+    call delete_spin_maps()
     call close_normal_MPI()
     call delete_sector(Hsector)
     deallocate(DimUps,DimDws)
@@ -187,7 +191,7 @@ contains
     if(MpiStatus)then
        call sp_delete_matrix(MpiComm,spH0d)
        if(DimPh>1)call sp_delete_matrix(MpiComm,spH0e_eph)
-       if(nonloc_condition)call sp_delete_matrix(MpiComm,spH0nd)
+       if(nonloc_condition.and.method==HXV_DENSE)call sp_delete_matrix(MpiComm,spH0nd)
     else
        call sp_delete_matrix(spH0d)
        if(DimPh>1)call sp_delete_matrix(spH0e_eph)

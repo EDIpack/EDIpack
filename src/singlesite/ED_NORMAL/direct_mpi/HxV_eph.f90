@@ -26,32 +26,4 @@
         j     = i_el + (iph-2)*DimUp*MpiQdw
         Hv(j) = Hv(j) + htmp*sqrt(dble(iph-1))*vin(i)
      endif
-     !
-     ! Traverse owned output rows and read the adjoint hop from
-     ! the gathered input. Its oscillator stride is global.
-     if(.not.mixed_ph)cycle
-     do iorb=1,Norb
-        do jorb=1,Norb
-           if(g_ph(iorb,jorb)==zero)cycle
-           do ispin=1,2
-              if(ispin==1)then
-                 if(nup(jorb)==0.or.nup(iorb)==1)cycle
-                 call c(jorb,mup,k1,sg1)
-                 call cdg(iorb,k1,k2,sg2)
-                 jup = binary_search(Hsector%H(1)%map,k2)
-                 jdw = idw
-              else
-                 if(ndw(jorb)==0.or.ndw(iorb)==1)cycle
-                 call c(jorb,mdw,k1,sg1)
-                 call cdg(iorb,k1,k2,sg2)
-                 jup = iup
-                 jdw = binary_search(Hsector%H(2)%map,k2)
-              endif
-              j_el = jup+(jdw-1)*DimUp
-              htmp = one*g_ph(jorb,iorb)*sg1*sg2
-              if(iph<DimPh)Hv(i) = Hv(i)+sqrt(dble(iph))*htmp*vt(j_el+iph*DimUp*DimDw)
-              if(iph>1)Hv(i) = Hv(i)+sqrt(dble(iph-1))*htmp*vt(j_el+(iph-2)*DimUp*DimDw)
-           enddo
-        enddo
-     enddo
   enddo

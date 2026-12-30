@@ -23,6 +23,8 @@
         call sp_insert_element(spH0e_eph,htmp,i,i)
      end select
      !
+     ! Iterative MPI handles orbital mixing in the spin layouts.
+     if(MpiStatus.and..not.present(Hmat))cycle
      ! Off-Diagonal terms: Sum_iorb,jorb g_iorb,jorb cdg_iorb*c_jorb
      ! UP spin
      ! remark: iorb=jorb can't have simultaneously n=0 and n=1 (Jcondition)

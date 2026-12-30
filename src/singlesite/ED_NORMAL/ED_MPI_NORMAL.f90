@@ -145,11 +145,11 @@ contains
     integer,intent(in)  :: required
     integer,intent(out) :: comm
     !
-    ! Preserve the spin tensor product. Only H_nd needs the full vector.
+    ! The Up/Dw products only need the Fock partition.
 #ifdef _CMPLX_NORMAL
-    call open_fock_MPI(MpiFock,MpiComm,DimDw,DimUp,required,.true.)
+    call open_fock_MPI(MpiFock,MpiComm,DimDw,DimUp,required,.true.,replicate=.false.)
 #else
-    call open_fock_MPI(MpiFock,MpiComm,DimDw,DimUp,required,.false.)
+    call open_fock_MPI(MpiFock,MpiComm,DimDw,DimUp,required,.false.,replicate=.false.)
 #endif
     comm = MpiFock%comm
     mpiAllThreads = comm==MpiFock%parent

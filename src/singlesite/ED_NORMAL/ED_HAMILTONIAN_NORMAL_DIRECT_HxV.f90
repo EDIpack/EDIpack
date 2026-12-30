@@ -3,7 +3,8 @@ MODULE ED_HAMILTONIAN_NORMAL_DIRECT_HxV
   !Constructs and applies on-the-fly each term of the sector Hamiltonian to the input
   !vector :math:`\vec{w} = H\times \vec{v}` in a Arpack/Lanczos framework.
   USE ED_HAMILTONIAN_NORMAL_COMMON
-  USE ED_MPI, only: vector_transpose_MPI,collect_fock_MPI
+  USE ED_MPI, only: vector_transpose_MPI
+  USE ED_NORMAL_SPIN_MPI
   implicit none
   private
 
@@ -13,12 +14,9 @@ MODULE ED_HAMILTONIAN_NORMAL_DIRECT_HxV
   public  :: directMatVec_normal_orbs
   public  :: directMatVec_MPI_normal_main
   public  :: directMatVec_MPI_normal_orbs
-
-
+  !
 
 contains
-
-
 
   subroutine directMatVec_normal_main(Nloc,vin,Hv)
     !
@@ -249,19 +247,11 @@ contains
     real(8),dimension(:),allocatable                  :: vt,Hvt
     real(8),dimension(Nspin,Nspin,Norb,Norb,Nbath)    :: Hbath_tmp
 #endif
-    logical                                           :: mixed_ph
-    integer                                           :: N
-    !
     integer,dimension(2*Ns_Ud)                        :: Indices,Jndices ![2-2*Norb]
     integer,dimension(Ns_Ud,Ns_Orb)                   :: Nups,Ndws       ![1,Ns]-[Norb,1+Nbath]
     integer,dimension(Ns)                             :: Nup,Ndw
     !
     integer                                           :: i_start,i_end
-    logical                                           :: nonloc_condition, sundry_condition, either_condition  
-    !
-    nonloc_condition = (Norb>1 .AND. (any((Jx_internal/=0d0)) .OR. any((Jp_internal/=0d0))))
-    sundry_condition = allocated(coulomb_sundry)
-    either_condition = nonloc_condition .OR. sundry_condition
     !
     if(.not.Hsector%status)stop "directMatVec_cc ERROR: Hsector NOT allocated"
     isector=Hsector%index
@@ -337,6 +327,8 @@ contains
        !
        call vector_transpose_MPI(MpiComm,DimUp,DimDw,Vin(i_start:i_end),vt) !Vin^T --> Vt
        include "direct_mpi/HxV_dw.f90"
+       !
+       call apply_spin_MPI(iph,vin,Hv,vt,Hvt)
        deallocate(vt) ; allocate(vt(DimUp*mpiQdw)) ;vt=zero         !reallocate Vt
        call vector_transpose_MPI(MpiComm,DimDw,DimUp,Hvt,vt) !Hvt^T --> Vt
        Hv(i_start:i_end) = Hv(i_start:i_end) + Vt
@@ -347,56 +339,8 @@ contains
     if(DimPh>1) then
        !PHONON TERMS
        include "direct_mpi/HxV_ph.f90"
-    end if
-    !
-    ! Orbital mixing can move a down spin to another rank.
-    mixed_ph = .false.
-    if(DimPh>1)then
-       do iorb=2,Norb
-          if(any(g_ph(:iorb-1,iorb)/=zero))mixed_ph = .true.
-       enddo
-    endif
-    if(either_condition.or.mixed_ph)then
-       if(MpiFock%parent/=MPI_COMM_NULL)then
-          ! Reuse the sector buffer for the nonlocal terms only.
-          call collect_fock_MPI(MpiFock,vin)
-#ifdef _CMPLX_NORMAL
-          call move_alloc(MpiFock%cvec,vt)
-#else
-          call move_alloc(MpiFock%dvec,vt)
-#endif
-       else
-          N = 0
-          call AllReduce_MPI(MpiComm,Nloc,N)
-          !
-          allocate(vt(N)) ; vt = zero
-          call allgather_vector_MPI(MpiComm,vin,vt)
-       endif
-       !
-       if(nonloc_condition)then
-         include "direct_mpi/HxV_non_local.f90"
-       endif
-       if(sundry_condition)then
-         include "direct_mpi/HxV_sundry.f90"
-       endif
-       !
-    endif
-    if(DimPh>1)then
        include "direct_mpi/HxV_eph.f90"
     endif
-    if(either_condition.or.mixed_ph)then
-       if(MpiFock%parent/=MPI_COMM_NULL)then
-#ifdef _CMPLX_NORMAL
-          call move_alloc(vt,MpiFock%cvec)
-#else
-          call move_alloc(vt,MpiFock%dvec)
-#endif
-       else
-          deallocate(vt)
-       endif
-    endif
-    !-----------------------------------------------!
-    !
     deallocate(diag_hybr,bath_diag)
     return
   end subroutine directMatVec_MPI_normal_main
