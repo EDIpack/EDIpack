@@ -325,6 +325,9 @@ contains
     sectors_mask=.true.
     !
     if(ed_sectors)then
+#ifdef _MPI
+       if(MpiStatus)call Barrier_MPI(MpiComm)
+#endif
        inquire(file=reg(SectorFile)//reg(ed_file_suffix)//".restart",exist=IOfile)
        if(IOfile)then
           sectors_mask=.false.
@@ -431,13 +434,15 @@ contains
     !
     if(.not.finiteT)then
        !generate a sector_list to be reused in case we want to reduce sectors scan
-       open(free_unit(unit),file=reg(SectorFile)//reg(ed_file_suffix)//".restart")       
-       do istate=1,state_list%size
-          isector = es_return_sector(state_list,istate)
-          call get_QuantumNumbers(isector,Ns_Orb,Indices)
-          write(unit,*)Indices
-       enddo
-       close(unit)
+       if(MPIMASTER)then
+          open(free_unit(unit),file=reg(SectorFile)//reg(ed_file_suffix)//".restart")       
+          do istate=1,state_list%size
+             isector = es_return_sector(state_list,istate)
+             call get_QuantumNumbers(isector,Ns_Orb,Indices)
+             write(unit,*)Indices
+          enddo
+          close(unit)
+       endif
     else
        !get histogram distribution of the sector contributing to the evaluated spectrum:
        !go through states list and update the neigen_sector(isector) sector-by-sector
