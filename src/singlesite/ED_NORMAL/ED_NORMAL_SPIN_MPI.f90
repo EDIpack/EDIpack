@@ -1,6 +1,7 @@
 MODULE ED_NORMAL_SPIN_MPI
   USE ED_HAMILTONIAN_NORMAL_COMMON
-  USE ED_MPI, only: vector_transpose_MPI
+  USE ED_MPI, only: vector_transpose_MPI,local_extent_MPI
+  USE ED_PROFILING, only: profiling,profile_start,profile_stop,p_halo
   implicit none
   private
   !
@@ -16,6 +17,19 @@ MODULE ED_NORMAL_SPIN_MPI
   ! Hvt retains the Down contribution. Both have DimDw*mpiQup
   ! entries. Call collectively before the shared inverse transpose.
   public :: apply_spin_MPI
+  !
+  ! For direct_halo, build the remote column plan once after the
+  ! signed maps. Call apply_halo_MPI for each input n=1..DimPh on
+  ! all active ranks. Vin and Hv contain DimUp*mpiQdw*DimPh local
+  ! entries. Accumulate into owned rows only. Invalid sizes, owners
+  ! or MPI failures stop. delete_spin_maps releases the plan.
+  public :: build_halo_MPI,apply_halo_MPI
+  integer,allocatable :: recv_rank(:),send_rank(:),send_col(:),slot(:),request(:)
+#ifdef _CMPLX_NORMAL
+  complex(8),allocatable,target :: ghost(:,:)
+#else
+  real(8),allocatable,target    :: ghost(:,:)
+#endif
   !
   integer,allocatable :: up_source(:,:,:),dw_source(:,:,:)
   integer,allocatable :: up_term(:,:),dw_term(:,:)
@@ -110,10 +124,206 @@ contains
 
 
   subroutine delete_spin_maps()
+    if(allocated(slot))deallocate(slot,recv_rank,send_rank,send_col,request,ghost)
     if(allocated(up_source))deallocate(up_source,dw_source)
     if(allocated(up_term))deallocate(up_term,dw_term)
     mixed_ph = .false.
   end subroutine delete_spin_maps
+
+
+  subroutine build_halo_MPI()
+    integer              :: first,last,a,b,line,col,r,ierr,k
+    logical              :: exchange,forward
+    integer,allocatable  :: want(:),give(:),in_disp(:),out_disp(:),indices(:)
+    logical,allocatable  :: needed(:)
+    !
+    ! The map of each Down row is global. Mark each remote source
+    ! once even when several interactions read the same column.
+    if(.not.allocated(up_source).and..not.allocated(up_term))return
+    first = mpiIshift/DimUp+1
+    last = first+mpiQdw-1
+    allocate(needed(0:DimDw))
+    needed = .false.
+    if(allocated(dw_source))then
+       do b=1,Norb
+          do a=1,Norb
+             if(a==b)cycle
+             exchange = Jx_internal(a,b)/=0d0
+             forward = Jp_internal(a,b)/=0d0
+             if(.not.any(up_source(:,a,b)/=0))then
+                exchange = .false.
+                forward = .false.
+             endif
+             if(mixed_ph)forward = forward.or.g_ph(b,a)/=zero
+             if(.not.exchange.and..not.forward)cycle
+             do k=first,last
+                if(exchange)needed(abs(dw_source(k,b,a))) = .true.
+                if(forward)needed(abs(dw_source(k,a,b))) = .true.
+             enddo
+          enddo
+       enddo
+    endif
+    if(allocated(dw_term))then
+       do line=1,size(dw_term,2)
+          if(.not.any(up_term(:,line)/=0))cycle
+          do k=first,last
+             needed(abs(dw_term(k,line))) = .true.
+          enddo
+       enddo
+    endif
+    needed(0) = .false.
+    needed(first:last) = .false.
+    !
+    ! The original quotient/remainder partition is contiguous.
+    ! Exchange global indices once per sector, including empty ranks.
+    allocate(want(0:MpiSize-1),give(0:MpiSize-1))
+    allocate(in_disp(0:MpiSize-1),out_disp(0:MpiSize-1))
+    allocate(indices(count(needed)),recv_rank(count(needed)),slot(DimDw))
+    slot = 0
+    k = 0
+    do r=0,MpiSize-1
+       in_disp(r) = k
+       first = 1+r*(DimDw/MpiSize)+min(r,mod(DimDw,MpiSize))
+       last = first+local_extent_MPI(DimDw,MpiSize,r)-1
+       do col=first,last
+          if(.not.needed(col))cycle
+          k = k+1
+          indices(k) = col
+          recv_rank(k) = r
+          slot(col) = k
+       enddo
+       want(r) = k-in_disp(r)
+    enddo
+    call MPI_Alltoall(want,1,MPI_INTEGER,give,1,MPI_INTEGER,MpiComm,ierr)
+    if(ierr/=MPI_SUCCESS)error stop "build_halo_MPI: counts"
+    allocate(send_col(sum(give)),send_rank(sum(give)))
+    k = 0
+    do r=0,MpiSize-1
+       out_disp(r) = k
+       send_rank(k+1:k+give(r)) = r
+       k = k+give(r)
+    enddo
+    call MPI_Alltoallv(indices,want,in_disp,MPI_INTEGER,send_col,give,out_disp,MPI_INTEGER,MpiComm,ierr)
+    if(ierr/=MPI_SUCCESS)error stop "build_halo_MPI: indices"
+    send_col = send_col-mpiIshift/DimUp
+    if(any(send_col<1.or.send_col>mpiQdw))error stop "build_halo_MPI: invalid owner"
+    allocate(request(size(send_col)+size(indices)),ghost(DimUp,size(indices)))
+  end subroutine build_halo_MPI
+
+
+  subroutine apply_halo_MPI(n,vin,Hv)
+    integer,intent(in)              :: n
+#ifdef _CMPLX_NORMAL
+    complex(8),intent(in),target,contiguous :: vin(:)
+    complex(8),intent(inout)        :: Hv(:)
+    integer,parameter               :: dtype=MPI_DOUBLE_COMPLEX
+#else
+    real(8),intent(in),target       :: vin(:)
+    real(8),intent(inout)           :: Hv(:)
+    integer,parameter               :: dtype=MPI_DOUBLE_PRECISION
+#endif
+    integer                         :: a,b,k,m,base,lo,line,nrecv,ierr
+    integer(8)                      :: width
+    !
+    if(.not.allocated(slot))return
+    m = DimUp*mpiQdw
+    if(n<1.or.n>DimPh.or.size(vin)/=m*DimPh.or.size(Hv)/=size(vin))&
+         error stop "apply_halo_MPI: invalid local slice"
+    base = (n-1)*m
+    !
+    ! Post all receives before sending. Within each peer the order
+    ! is exactly that of the setup requests. Wait before reusing tag.
+    if(size(request)>0)then
+       if(profiling)call profile_start(p_halo)
+       nrecv = size(recv_rank)
+       do k=1,nrecv
+          call MPI_Irecv(ghost(:,k),DimUp,dtype,recv_rank(k),71,MpiComm,request(k),ierr)
+          if(ierr/=MPI_SUCCESS)error stop "apply_halo_MPI: receive"
+       enddo
+       do k=1,size(send_col)
+          lo = base+(send_col(k)-1)*DimUp
+          call MPI_Isend(vin(lo+1:lo+DimUp),DimUp,dtype,send_rank(k),71,MpiComm,request(nrecv+k),ierr)
+          if(ierr/=MPI_SUCCESS)error stop "apply_halo_MPI: send"
+       enddo
+       call MPI_Waitall(size(request),request,MPI_STATUSES_IGNORE,ierr)
+       if(ierr/=MPI_SUCCESS)error stop "apply_halo_MPI: wait"
+       width = int(DimUp,8)*(storage_size(vin)/8)
+       if(profiling)call profile_stop(p_halo,width*size(send_col),width*nrecv)
+    endif
+    !
+    ! Each source oscillator slice also feeds its two neighbours.
+    ! The output stays on its owner for both spin directions.
+    if(allocated(up_source))then
+       do b=1,Norb
+          do a=1,Norb
+             if(a==b)cycle
+             if(any(up_source(:,a,b)/=0))then
+                if(Jx_internal(a,b)/=0d0)&
+                     call add_product(base,one*Jx_internal(a,b),up_source(:,a,b),dw_source(:,b,a))
+                if(Jp_internal(a,b)/=0d0)&
+                     call add_product(base,one*Jp_internal(a,b),up_source(:,a,b),dw_source(:,a,b))
+             endif
+             if(.not.mixed_ph)cycle
+             if(g_ph(b,a)==zero)cycle
+             if(n>1)then
+                call add_product(base-m,sqrt(dble(n-1))*g_ph(b,a),up=up_source(:,a,b))
+                call add_product(base-m,sqrt(dble(n-1))*g_ph(b,a),dw=dw_source(:,a,b))
+             endif
+             if(n<DimPh)then
+                call add_product(base+m,sqrt(dble(n))*g_ph(b,a),up=up_source(:,a,b))
+                call add_product(base+m,sqrt(dble(n))*g_ph(b,a),dw=dw_source(:,a,b))
+             endif
+          enddo
+       enddo
+    endif
+    if(allocated(up_term))then
+       do line=1,size(up_term,2)
+          if(.not.any(up_term(:,line)/=0))cycle
+          call add_product(base,one*coulomb_sundry(line)%U,up_term(:,line),dw_term(:,line))
+       enddo
+    endif
+    !
+  contains
+    ! Apply a pair of signed source maps. An absent factor is the
+    ! identity. Resolve the local or remote input once per column.
+    subroutine add_product(out,weight,up,dw)
+      integer,intent(in)             :: out
+      complex(8),intent(in)          :: weight
+      integer,optional,intent(in)    :: up(:),dw(:)
+#ifdef _CMPLX_NORMAL
+      complex(8),pointer             :: x(:)
+      complex(8)                     :: val
+#else
+      real(8),pointer                :: x(:)
+      real(8)                        :: val
+#endif
+      integer                        :: j,d,u,src,remote,start,dst
+      !
+      do j=1,mpiQdw
+         d = mpiIshift/DimUp+j
+         if(present(dw))d = dw(d)
+         if(d==0)cycle
+         remote = slot(abs(d))
+         if(remote>0)then
+            x => ghost(:,remote)
+         else
+            start = base+(abs(d)-1)*DimUp-mpiIshift
+            x => vin(start+1:start+DimUp)
+         endif
+         dst = out+(j-1)*DimUp
+         val = weight*sign(1,d)
+         if(present(up))then
+            do u=1,DimUp
+               src = up(u)
+               if(src==0)cycle
+               Hv(dst+u) = Hv(dst+u)+val*sign(1,src)*x(abs(src))
+            enddo
+         else
+            Hv(dst+1:dst+DimUp) = Hv(dst+1:dst+DimUp)+val*x
+         endif
+      enddo
+    end subroutine add_product
+  end subroutine apply_halo_MPI
 
 
   subroutine apply_spin_MPI(n,vin,Hv,vt,Hvt)

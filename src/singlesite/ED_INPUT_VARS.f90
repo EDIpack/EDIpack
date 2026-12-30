@@ -260,6 +260,8 @@ MODULE ED_INPUT_VARS
   !Hamiltonian product in serial and MPI. Sparse stores H, direct
   !computes H*v on demand and factorized uses charge blocks where
   !available. NORMAL uses sparse for the original Up/Dw layout.
+  ! direct_halo uses remote Down columns in NORMAL MPI with
+  ! ED_TOTAL_UD=T. In serial it selects the ordinary direct product.
   ! :Default ed_hxv:`sparse`
   !
   logical              :: ed_sparse_H=.true.
@@ -679,7 +681,7 @@ contains
     call parse_cmd_variable(ed_hxv,"ED_HXV",default="")
     if(len_trim(ed_hxv)>0.or.check_input_variable("ED_HXV",INPUTunit))then
        call parse_input_variable(ed_hxv,"ED_HXV",INPUTunit,default="sparse",&
-            comment="Hamiltonian product (sparse, direct, factorized)")
+            comment="Hamiltonian product (sparse, direct, direct_halo, factorized)")
     else
        call parse_input_variable(ed_sparse_H,"ED_SPARSE_H",INPUTunit,default=.true.,&
             comment="Legacy ED_HXV selection (T sparse, F direct)")
@@ -832,10 +834,14 @@ contains
     
     ed_hxv = to_lower(trim(ed_hxv))
     select case(ed_hxv)
+    case("direct_halo")
+       if(to_lower(trim(ed_mode))/="normal".or..not.ed_total_ud)&
+            error stop "ed_read_input: direct_halo requires NORMAL and ED_TOTAL_UD=T"
+       ed_sparse_H = .false.
     case("sparse","direct","factorized")
        ed_sparse_H = ed_hxv=="sparse"
     case default
-       error stop "ed_read_input: expected ED_HXV=sparse, direct or factorized"
+       error stop "ed_read_input: expected ED_HXV=sparse, direct, direct_halo or factorized"
     end select
     select case (to_lower(trim(lanc_method)))
       case("arpack","lanczos")

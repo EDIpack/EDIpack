@@ -52,7 +52,7 @@ contains
        method = HXV_STORED
        if(nonlocal_sector_normal().or.(ed_total_ud.and.Nph>0))&
             method = HXV_FACTORIZED
-    case("direct")
+    case("direct","direct_halo")
        method = HXV_DIRECT
     case("sparse")
        method = HXV_STORED

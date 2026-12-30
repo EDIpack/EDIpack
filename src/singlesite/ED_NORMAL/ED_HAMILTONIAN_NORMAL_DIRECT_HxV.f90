@@ -328,7 +328,11 @@ contains
        call vector_transpose_MPI(MpiComm,DimUp,DimDw,Vin(i_start:i_end),vt) !Vin^T --> Vt
        include "direct_mpi/HxV_dw.f90"
        !
-       call apply_spin_MPI(iph,vin,Hv,vt,Hvt)
+       if(ed_hxv=="direct_halo")then
+          call apply_halo_MPI(iph,vin,Hv)
+       else
+          call apply_spin_MPI(iph,vin,Hv,vt,Hvt)
+       endif
        deallocate(vt) ; allocate(vt(DimUp*mpiQdw)) ;vt=zero         !reallocate Vt
        call vector_transpose_MPI(MpiComm,DimDw,DimUp,Hvt,vt) !Hvt^T --> Vt
        Hv(i_start:i_end) = Hv(i_start:i_end) + Vt

@@ -85,8 +85,10 @@ contains
        if(profiling)call profile_stop(p_build)
        return
     endif
-    if(MpiStatus.and.ed_total_ud.and.(method==HXV_DIRECT.or.method==HXV_STORED))&
-         call build_spin_maps()
+    if(MpiStatus.and.ed_total_ud.and.(method==HXV_DIRECT.or.method==HXV_STORED))then
+       call build_spin_maps()
+       if(ed_hxv=="direct_halo")call build_halo_MPI()
+    endif
     select case(method)
     case(HXV_DENSE)
        if(ed_total_ud)then

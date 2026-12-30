@@ -27,12 +27,12 @@ MODULE ED_PROFILING
   ! Keep timer ids in output order.
   integer,parameter,public :: p_solve=1,p_diag=2,p_gf=3,p_chi=4,p_obs=5,p_energy=6,p_rdm=7
   integer,parameter,public :: p_build=8,p_hxv=9,p_transpose=10,p_fock=11
-  integer,parameter,public :: p_allgather=12,p_gather=13,p_scatter=14
-  integer,parameter :: ntimers=p_scatter
+  integer,parameter,public :: p_allgather=12,p_gather=13,p_scatter=14,p_halo=15
+  integer,parameter :: ntimers=p_halo
   integer,parameter :: calls=1,bytes_sent=2,bytes_recv=3
   character(20),parameter :: label(ntimers)=[character(20) :: &
        'solve','diagonalization','green','chi','observables','local_energy','rdm',&
-       'build_sector_H','HxV','transpose','fock_allgatherv','allgatherv','gatherv','scatterv']
+       'build_sector_H','HxV','transpose','fock_allgatherv','allgatherv','gatherv','scatterv','halo']
   real(8)    :: elapsed(ntimers)
   integer(8) :: started(ntimers),rate
   integer(8) :: totals(ntimers,3)

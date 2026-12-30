@@ -1,4 +1,4 @@
-! Compare both distributed products to serial Fock rows on each rank.
+! Compare all distributed products to serial Fock rows on each rank.
 ! Use a normal bath with Norb=3, Nbath=1, Nspin=1, ED_TOTAL_UD=T.
 ! Run with NPH=0 and NPH=2. Define _CMPLX_NORMAL for complex builds.
 program normal_spin_mpi
@@ -72,11 +72,18 @@ program normal_spin_mpi
              coulomb_matrix_element([2,2],[1,1],[3,1],[2,2],0.31d0),&
              coulomb_matrix_element([2,1],[3,2],[1,1],[1,2],0.19d0)]
      endif
-     do method=1,2
-        ed_hxv = merge("direct","sparse",method==1)
+     do method=1,3
+        if(method==1)ed_hxv = "direct"
+        if(method==2)ed_hxv = "sparse"
+        if(method==3)ed_hxv = "direct_halo"
         err = 0d0
-        do k=0,3
-           call get_sector([k,3],6,sec)
+        ! Six ranks split the last impurity triplet over three owners.
+        do k=0,4
+           if(k<4)then
+              call get_sector([k,3],6,sec)
+           else
+              call get_sector([2,1],6,sec)
+           endif
            call build_Hv_sector_normal(sec)
            if(allocated(MpiFock%dvec).or.allocated(MpiFock%cvec))&
                 error stop "normal_spin_mpi: replicated vector"
