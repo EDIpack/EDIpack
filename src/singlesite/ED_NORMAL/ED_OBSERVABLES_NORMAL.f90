@@ -81,11 +81,19 @@ contains
 #endif
     !Calculate the values of the local observables
     integer                         :: iprob,istate,Nud(2,Ns),iud(2),jud(2),val
+    integer                         :: istart,iend
     integer,dimension(2*Ns_Ud)      :: Indices,Jndices
     integer,dimension(Ns_Ud,Ns_Orb) :: Nups,Ndws  ![1,Ns]-[Norb,1+Nbath]
     integer,dimension(Ns)           :: IbUp,IbDw  ![Ns]
     real(8),dimension(Norb)         :: nup,ndw,Sz,nt
     real(8),dimension(Norb,Norb)    :: theta_upup,theta_dwdw
+#ifdef _CMPLX_NORMAL
+    complex(8)                      :: gij
+    complex(8),dimension(2,Norb,Norb) :: gimp ![spin,a,b] = <C^+_{a,s} C_{b,s}>, both spins also for Nspin=1
+#else
+    real(8)                         :: gij
+    real(8),dimension(2,Norb,Norb)    :: gimp
+#endif
     !
 #ifdef _DEBUG
     write(Logfile,"(A)")"DEBUG observables_normal"
@@ -129,9 +137,9 @@ contains
        isector = es_return_sector(state_list,istate)
        Ei      = es_return_energy(state_list,istate)
 #ifdef _CMPLX_NORMAL
-       v_state =  es_return_cvec(state_list,istate)
+       v_state =  es_return_cvec(state_list,istate,all=.true.)
 #else    
-       v_state =  es_return_dvec(state_list,istate)
+       v_state =  es_return_dvec(state_list,istate,all=.true.)
 #endif       
        
        !
@@ -144,9 +152,10 @@ contains
        peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
        peso = peso/zeta_function
        !
-       if(MpiMaster)then
+       !
           call build_sector(isector,sectorI)
-          do i = 1,sectorI%Dim
+          call es_mpi_range(sectorI%Dim,istart,iend)
+          do i=istart,iend
              gs_weight=peso*abs(v_state(i))**2
              call build_op_Ns(i,IbUp,IbDw,sectorI)
              nup = IbUp(1:Norb)
@@ -215,11 +224,27 @@ contains
           enddo
           !
           call delete_sector(sectorI)
-       endif
+       !
        !
        if(allocated(v_state))deallocate(v_state)
        !
     enddo
+    !sum the contributions of all ranks
+    call ed_allreduce_sum(dens)
+    call ed_allreduce_sum(dens_up)
+    call ed_allreduce_sum(dens_dw)
+    call ed_allreduce_sum(docc)
+    call ed_allreduce_sum(magz)
+    call ed_allreduce_sum(sz2)
+    call ed_allreduce_sum(n2)
+    call ed_allreduce_sum(s2tot)
+    call ed_allreduce_sum(Prob)
+    call ed_allreduce_sum(prob_ph)
+    call ed_allreduce_sum(dens_ph)
+    call ed_allreduce_sum(X_ph)
+    call ed_allreduce_sum(X2_ph)
+    call ed_allreduce_sum(pdf_ph)
+    call ed_allreduce_sum(pdf_part)
 #ifdef _DEBUG
     if(ed_verbose>2)write(Logfile,"(A)")""
 #endif
@@ -231,75 +256,7 @@ contains
     if(ed_verbose>2)write(Logfile,"(A)")&
          "DEBUG observables_normal: eval exciton OP Singlet, Triplet_Z"
 #endif
-    if (ed_total_ud) then
-      do istate=1,state_list%size
-         isector = es_return_sector(state_list,istate)
-         Ei      = es_return_energy(state_list,istate)
-#ifdef _CMPLX_NORMAL        
-         v_state  =  es_return_cvec(state_list,istate)
-#else      
-         v_state  =  es_return_dvec(state_list,istate)
-#endif
-
-#ifdef _DEBUG
-         if(ed_verbose>3)write(Logfile,"(A)")&
-              "DEBUG observables_normal: get contribution from state:"//str(istate)
-#endif
-
-         !
-         peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
-         peso = peso/zeta_function
-         !
-         do iorb=1,Norb
-            do jorb=iorb+1,Norb
-               !
-               !\Theta_upup = <v|v>, |v> = (C_aup + C_bup)|>
-               jsector = getCsector(1,1,isector)
-               if(jsector/=0)then
-#ifdef _CMPLX_NORMAL
-                   vvinit =  apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[1,1],isector,jsector)
-#else
-                   vvinit =  apply_Cops(v_state,[1d0,1d0],[-1,-1],[iorb,jorb],[1,1],isector,jsector)
-#endif
-                  if(Mpimaster)then
-                     theta_upup(iorb,jorb) = theta_upup(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                  endif
-                  if(allocated(vvinit))deallocate(vvinit)
-               endif
-               !
-               !\Theta_dwdw = <v|v>, |v> = (C_adw + C_bdw)|>
-               jsector = getCsector(1,2,isector)
-               if(jsector/=0)then
-#ifdef _CMPLX_NORMAL
-                   vvinit =  apply_Cops(v_state,[one,one],[-1,-1],[iorb,jorb],[2,2],isector,jsector)
-#else
-                   vvinit =  apply_Cops(v_state,[1d0,1d0],[-1,-1],[iorb,jorb],[2,2],isector,jsector)
-#endif
-                  if(Mpimaster)then
-                     theta_dwdw(iorb,jorb) = theta_dwdw(iorb,jorb) + dot_product(vvinit,vvinit)*peso
-                  endif
-                  if(allocated(vvinit))deallocate(vvinit)
-               endif
-               !
-            enddo
-         enddo
-         !
-         if(allocated(v_state))deallocate(v_state)
-         !
-      enddo
-      !
-      do iorb=1,Norb
-         do jorb=iorb+1,Norb
-            exct_s0(iorb,jorb) = 0.5d0*(theta_upup(iorb,jorb) + theta_dwdw(iorb,jorb) - dens(iorb) - dens(jorb))
-            exct_tz(iorb,jorb) = 0.5d0*(theta_upup(iorb,jorb) - theta_dwdw(iorb,jorb) - magZ(iorb) - magZ(jorb))
-         enddo
-      enddo
-#ifdef _DEBUG
-      if(ed_verbose>2)write(Logfile,"(A)")""
-#endif
-  else
-    write(Logfile,"(A)")"Cannot calculate exciton operators with ed_total_ud=F"
-  endif
+    !exciton OPs <S_ab>, <T^z_ab>: evaluated below from the single particle density matrix
 
     !
     !SINGLE PARTICLE IMPURITY DENSITY MATRIX
@@ -311,14 +268,15 @@ contains
     allocate(single_particle_density_matrix(Nspin,Nspin,Norb,Norb));single_particle_density_matrix=zero
     if(allocated(full_denmat)) deallocate(full_denmat)
     allocate(full_denmat(Nspin,Nspin,Ns,Ns));full_denmat=zero
+    gimp = 0d0
     !
     do istate=1,state_list%size
        isector = es_return_sector(state_list,istate)
        Ei      = es_return_energy(state_list,istate)
 #ifdef _CMPLX_NORMAL
-       v_state =  es_return_cvec(state_list,istate)
+       v_state =  es_return_cvec(state_list,istate,all=.true.)
 #else
-       v_state =  es_return_dvec(state_list,istate)
+       v_state =  es_return_dvec(state_list,istate,all=.true.)
 #endif           
 #ifdef _DEBUG
        if(ed_verbose>3)write(Logfile,"(A)")&
@@ -328,9 +286,10 @@ contains
        peso = 1.d0 ; if(finiteT)peso=exp(-beta*(Ei-Egs))
        peso = peso/zeta_function
        !
-       if(MpiMaster)then
+       !
           call build_sector(isector,sectorI)
-          do i=1,sectorI%Dim
+          call es_mpi_range(sectorI%Dim,istart,iend)
+          do i=istart,iend
              iph = (i-1)/(sectorI%DimEl) + 1
              i_el = mod(i-1,sectorI%DimEl) + 1
              call state2indices(i_el,[sectorI%DimUps,sectorI%DimDws],Indices)
@@ -354,7 +313,7 @@ contains
              !
              !Off-diagonal terms only if `ed_total_ud=T`
              if(ed_total_ud)then
-                do ispin=1,Nspin
+                do ispin=1,2  !both spins for gimp; spdm keeps ispin<=Nspin
                    do iorb=1,Norb
                       do jorb=1,Norb
                          if((Nud(ispin,jorb)==1).and.(Nud(ispin,iorb)==0))then
@@ -369,13 +328,14 @@ contains
                             !
                             j = j + (iph-1)*sectorI%DimEl
                             !
-                            single_particle_density_matrix(ispin,ispin,iorb,jorb) = &
-                                 single_particle_density_matrix(ispin,ispin,iorb,jorb) + &
-#ifdef _CMPLX_NORMAL                                    
-                                 peso*sgn1*v_state(i)*sgn2*conjg(v_state(j))
-#else                                 
-                                 peso*sgn1*v_state(i)*sgn2*(v_state(j))
+#ifdef _CMPLX_NORMAL
+                            gij = peso*sgn1*v_state(i)*sgn2*conjg(v_state(j))
+#else
+                            gij = peso*sgn1*v_state(i)*sgn2*(v_state(j))
 #endif
+                            gimp(ispin,iorb,jorb) = gimp(ispin,iorb,jorb) + gij
+                            if(ispin<=Nspin)single_particle_density_matrix(ispin,ispin,iorb,jorb) = &
+                                 single_particle_density_matrix(ispin,ispin,iorb,jorb) + gij
                          endif
                       enddo
                    enddo
@@ -421,11 +381,38 @@ contains
              !
           enddo
           call delete_sector(sectorI)         
-       endif
+       !
        !
        if(allocated(v_state))deallocate(v_state)
        !
     enddo
+    !sum the contributions of all ranks
+    call ed_allreduce_sum(single_particle_density_matrix)
+    call ed_allreduce_sum(full_denmat)
+    !
+    !EXCITON OPs FROM THE IMPURITY ONE-BODY DENSITY MATRIX gimp(s,a,b) = <C^+_{a,s} C_{b,s}>.
+    !The norms Theta_ss = |(C_{a,s} + C_{b,s})|v>|^2, previously computed with apply_Cops on the
+    !master, are n_{a,s} + n_{b,s} + 2 Re gimp(s,a,b).
+    if (ed_total_ud) then
+      call ed_allreduce_sum(gimp)
+      do iorb=1,Norb
+         do jorb=iorb+1,Norb
+            theta_upup(iorb,jorb) = dens_up(iorb) + dens_up(jorb) + 2d0*real(gimp(1,iorb,jorb),8)
+            theta_dwdw(iorb,jorb) = dens_dw(iorb) + dens_dw(jorb) + 2d0*real(gimp(2,iorb,jorb),8)
+         enddo
+      enddo
+      do iorb=1,Norb
+         do jorb=iorb+1,Norb
+            exct_s0(iorb,jorb) = 0.5d0*(theta_upup(iorb,jorb) + theta_dwdw(iorb,jorb) - dens(iorb) - dens(jorb))
+            exct_tz(iorb,jorb) = 0.5d0*(theta_upup(iorb,jorb) - theta_dwdw(iorb,jorb) - magZ(iorb) - magZ(jorb))
+         enddo
+      enddo
+#ifdef _DEBUG
+      if(ed_verbose>2)write(Logfile,"(A)")""
+#endif
+  else
+    write(Logfile,"(A)")"Cannot calculate exciton operators with ed_total_ud=F"
+  endif
 #ifdef _DEBUG
     if(ed_verbose>2)write(Logfile,"(A)")""
 #endif
@@ -505,6 +492,7 @@ contains
 #endif
     !Calculate the value of the local energy components
     integer                             :: istate,iud(2),jud(2),iline, p_up_new, p_up_old, p_dw_new, p_dw_old
+    integer                         :: istart,iend
     integer,dimension(2)                :: orbvec, orbvec_dag, spinvec, spinvec_dag
     integer,dimension(2*Ns_Ud)          :: Indices,Jndices
     integer,dimension(Ns_Ud,Ns_Orb)     :: Nups,Ndws  ![1,Ns]-[Norb,1+Nbath]
@@ -529,9 +517,9 @@ contains
        isector = es_return_sector(state_list,istate)
        Ei      = es_return_energy(state_list,istate)
 #ifdef _CMPLX_NORMAL
-       v_state    =  es_return_cvec(state_list,istate)
+       v_state    =  es_return_cvec(state_list,istate,all=.true.)
 #else
-       v_state    =  es_return_dvec(state_list,istate)
+       v_state    =  es_return_dvec(state_list,istate,all=.true.)
 #endif
 #ifdef _DEBUG
        if(ed_verbose>3)write(Logfile,"(A)")&
@@ -542,9 +530,10 @@ contains
        peso = peso/zeta_function
        !
        !Master:
-       if(MpiMaster)then
+       !
           call build_sector(isector,sectorI)
-          do i=1,sectorI%Dim
+          call es_mpi_range(sectorI%Dim,istart,iend)
+          do i=istart,iend
              iph = (i-1)/(sectorI%DimEl) + 1
              i_el = mod(i-1,sectorI%DimEl) + 1
              !
@@ -918,11 +907,21 @@ contains
              !
           enddo
           call delete_sector(sectorI)         
-       endif
+       !
        !
        if(allocated(v_state))deallocate(v_state)
        !
     enddo
+    !sum the contributions of all ranks
+    call ed_allreduce_sum(ed_Epot)
+    call ed_allreduce_sum(ed_Eknot)
+    call ed_allreduce_sum(ed_Ehartree)
+    call ed_allreduce_sum(ed_Dust)
+    call ed_allreduce_sum(ed_Dund)
+    call ed_allreduce_sum(ed_Dse)
+    call ed_allreduce_sum(ed_Dph)
+    call ed_allreduce_sum(ed_Eeph)
+    call ed_allreduce_sum(ed_Eph)
     !
 #ifdef _DEBUG
     write(Logfile,"(A)")""
