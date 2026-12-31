@@ -156,6 +156,16 @@ contains
 #endif
 #endif
     !
+    !Off-diagonal e-ph coupling g_ph(a,b) c^+_a c_b, a/=b, does not conserve the
+    !orbital-resolved occupations used as quantum numbers when ed_total_ud=F
+    if(.not.ed_total_ud.AND.DimPh>1)then
+       do iorb=1,Norb
+          do jorb=1,Norb
+             if(iorb/=jorb.AND.g_ph(iorb,jorb)/=zero)&
+                  stop "ED ERROR: ed_total_ud=F can not be used with off-diagonal g_ph"
+          enddo
+       enddo
+    endif
     !
     !#################################
     !          HxV SETUP
