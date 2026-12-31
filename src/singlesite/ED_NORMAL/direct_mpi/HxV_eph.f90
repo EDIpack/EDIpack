@@ -39,15 +39,15 @@
               call cdg(iorb,k1,k2,sg2)
               jup  = binary_search(Hsector%H(1)%map,k2)
               jdw  = idw
-              htmp = one*g_ph(iorb,jorb)*sg1*sg2
+              htmp = conjg(g_ph(iorb,jorb))*sg1*sg2
               !
-              if(iph<Nph)then !bdg
-                 j     = jup + (jdw-1)*dimUp + (iph)*DimUp*MpiQdw
-                 hv(j) = hv(j) + sqrt(dble(iph))*htmp*vin(i)
+              if(iph<DimPh)then !b acting on |iph+1>
+                 j     = jup + (jdw-1)*DimUp + (iph)*DimUp*DimDw
+                 Hv(i) = Hv(i) + sqrt(dble(iph))*htmp*vt(j)
               end if
-              if(iph>1)then !b
-                 j     = jup + (jdw-1)*dimUp + (iph-2)*DimUp*MpiQdw
-                 hv(j) = hv(j) + sqrt(dble(iph-1))*htmp*vin(i)
+              if(iph>1)then !bdg acting on |iph-1>
+                 j     = jup + (jdw-1)*DimUp + (iph-2)*DimUp*DimDw
+                 Hv(i) = Hv(i) + sqrt(dble(iph-1))*htmp*vt(j)
               endif
            endif
         enddo
@@ -64,18 +64,17 @@
               call cdg(iorb,k1,k2,sg2)
               jdw = binary_search(Hsector%H(2)%map,k2)
               jup  = iup
-              htmp = one*g_ph(iorb,jorb)*sg1*sg2
+              htmp = conjg(g_ph(iorb,jorb))*sg1*sg2
               !
-              if(iph<Nph)then !bdg
-                 j     = jup + (jdw-1)*dimUp + (iph)*DimUp*MpiQdw
-                 hv(j) = hv(j) + sqrt(dble(iph))*htmp*vin(i)
+              if(iph<DimPh)then !b acting on |iph+1>
+                 j     = jup + (jdw-1)*DimUp + (iph)*DimUp*DimDw
+                 Hv(i) = Hv(i) + sqrt(dble(iph))*htmp*vt(j)
               end if
-              if(iph>1  )then !b
-                 j     = jup + (jdw-1)*dimUp + (iph-2)*DimUp*MpiQdw
-                 hv(j) = hv(j) + sqrt(dble(iph-1))*htmp*vin(i)
+              if(iph>1)then !bdg acting on |iph-1>
+                 j     = jup + (jdw-1)*DimUp + (iph-2)*DimUp*DimDw
+                 Hv(i) = Hv(i) + sqrt(dble(iph-1))*htmp*vt(j)
               endif
            endif
-           !              
         enddo
      enddo
   enddo

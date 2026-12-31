@@ -867,6 +867,11 @@ contains
     end do
     !
     if(DimPh>1)then
+       N = 0
+       call AllReduce_MPI(MpiComm,Nloc,N)
+       allocate(vt(N)) ; vt = zero
+       call allgather_vector_MPI(MpiComm,v,vt)
+       !
        do iph=1,DimPh
           do i_el = 1,DimUp*MpiQdw
              i = i_el + (iph-1)*DimUp*MpiQdw
@@ -892,14 +897,15 @@ contains
                    val = spH0e_eph%row(i_el)%dvals(j_el)*&
                         spH0ph_eph%row(iph)%dvals(jj)
 #endif                                                
-                   !interaction is diag from the electron point of view (coupling to the density)
-                   j = spH0e_eph%row(i_el)%cols(j_el) + (spH0ph_eph%row(iph)%cols(jj)-1)*DimUp*MpiQdw
-                   Hv(i) = Hv(i) + val*v(j)
+                   !cols are global electronic indices: index the full vector
+                   j = spH0e_eph%row(i_el)%cols(j_el) + (spH0ph_eph%row(iph)%cols(jj)-1)*DimUp*DimDw
+                   Hv(i) = Hv(i) + val*vt(j)
                 enddo
              enddo
              !
           enddo
        enddo
+       deallocate(vt)
     end if
     !
     !Non-Local:

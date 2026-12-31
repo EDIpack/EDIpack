@@ -348,7 +348,12 @@ contains
        !PHONON TERMS
        include "direct_mpi/HxV_ph.f90"
        !ELECTRON-PHONON INTERACTION
+       N = 0
+       call AllReduce_MPI(MpiComm,Nloc,N)
+       allocate(vt(N)) ; vt = zero
+       call allgather_vector_MPI(MpiComm,vin,vt)
        include "direct_mpi/HxV_eph.f90"
+       deallocate(vt)
     end if
     !
     !NON-LOCAL HAMILTONIAN PART: H_non_loc*vin = vout

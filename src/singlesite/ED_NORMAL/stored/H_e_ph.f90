@@ -40,7 +40,8 @@
               !
               select case(MpiStatus)
               case (.true.)
-                 call sp_insert_element(MpiComm,spH0e_eph,htmp,j,i)
+                 htmp = conjg(g_ph(iorb,jorb))*sg1*sg2
+                 call sp_insert_element(MpiComm,spH0e_eph,htmp,i,j)
               case (.false.)
                  call sp_insert_element(spH0e_eph,htmp,j,i)
               end select
@@ -64,7 +65,8 @@
               !
               select case(MpiStatus)
               case (.true.)
-                 call sp_insert_element(MpiComm,spH0e_eph,htmp,j,i)
+                 htmp = conjg(g_ph(iorb,jorb))*sg1*sg2
+                 call sp_insert_element(MpiComm,spH0e_eph,htmp,i,j)
               case (.false.)
                  call sp_insert_element(spH0e_eph,htmp,j,i)
               end select
