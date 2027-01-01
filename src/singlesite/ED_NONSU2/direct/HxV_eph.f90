@@ -7,11 +7,11 @@ do iorb=1,Norb
 enddo
 !
 if(iph<DimPh)then !bdg
-    i = i_el + (iph  )*DimEl
+    i = j_el + (iph  )*DimEl
     Hv(j-MpiIshift) = Hv(j-MpiIshift) + htmp*vin(i)*sqrt(dble(iph))
 endif
 if(iph>1)then !b
-    i = i_el + (iph-2)*DimEl
+    i = j_el + (iph-2)*DimEl
     Hv(j-MpiIshift) = Hv(j-MpiIshift) + htmp*vin(i)*sqrt(dble(iph-1))
 endif
 ! UP
