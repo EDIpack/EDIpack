@@ -25,7 +25,7 @@
            call c(jorb,m,k1,sg1)
            call cdg(iorb,k1,k2,sg2)
            j_el  = binary_search(Hsector%H(1)%map,k2)
-           htmp  = g_ph(iorb,jorb)*sg1*sg2
+           htmp  = conjg(g_ph(iorb,jorb))*sg1*sg2
            !
            if(iph<DimPh)then !bdg
               j     = j_el + (iph)*DimEl
@@ -49,7 +49,7 @@
            call c(jorb+Ns,m,k1,sg1)
            call cdg(iorb+Ns,k1,k2,sg2)
            j_el  = binary_search(Hsector%H(1)%map,k2)
-           htmp = g_ph(iorb,jorb)*sg1*sg2
+           htmp = conjg(g_ph(iorb,jorb))*sg1*sg2
            !
            if(iph<DimPh)then !bdg
               j     = j_el + (iph)*DimEl

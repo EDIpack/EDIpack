@@ -24,12 +24,12 @@ do iorb=1,Norb
             i_el = binary_search(Hsector%H(1)%map,k2)
             ! N.B.here iph = n+1
             if(iph < DimPh) then !bdg = sum_n |n+1> sqrt(n+1) <n|
-                htmp = g_ph(iorb,jorb)*sg1*sg2*sqrt(dble(iph))
+                htmp = conjg(g_ph(iorb,jorb))*sg1*sg2*sqrt(dble(iph))
                 i = i_el + (iph)*DimEl
                 hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
             endif
             if(iph > 1) then !b = sum_n |n-1> sqrt(n) <n|
-                htmp = g_ph(iorb,jorb)*sg1*sg2*sqrt(dble(iph-1))
+                htmp = conjg(g_ph(iorb,jorb))*sg1*sg2*sqrt(dble(iph-1))
                 i = i_el + (iph-2)*DimEl
                 hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
             endif
@@ -47,12 +47,12 @@ do iorb=1,Norb
             i_el = binary_search(Hsector%H(1)%map,k2)
             ! N.B.here iph = n+1
             if(iph < DimPh) then !bdg = sum_n |n+1> sqrt(n+1) <n|
-                htmp = g_ph(iorb,jorb)*sg1*sg2*sqrt(dble(iph))
+                htmp = conjg(g_ph(iorb,jorb))*sg1*sg2*sqrt(dble(iph))
                 i = i_el + (iph)*DimEl
                 hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
             endif
             if(iph > 1) then !b = sum_n |n-1> sqrt(n) <n|
-                htmp = g_ph(iorb,jorb)*sg1*sg2*sqrt(dble(iph-1))
+                htmp = conjg(g_ph(iorb,jorb))*sg1*sg2*sqrt(dble(iph-1))
                 i = i_el + (iph-2)*DimEl
                 hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
             endif
