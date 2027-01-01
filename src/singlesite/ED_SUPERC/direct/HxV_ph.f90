@@ -4,15 +4,15 @@
 
 
   if(A_ph/=0.d0)then
-    if(iph < DimPh) then !bdg = sum_n |n+1> sqrt(n+1)<n|
+    if(iph < DimPh) then !b acting on |iph+1>
         htmp = A_ph*sqrt(dble(iph))
         j = i_el + (iph)*DimEl
-        hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
+        hv(i-MpiIshift) = hv(i-MpiIshift) + htmp*vin(j)
 
     endif
-    if(iph > 1) then !bdg = sum_n |n+1> sqrt(n+1)<n|
+    if(iph > 1) then !bdg acting on |iph-1>
         htmp = A_ph*sqrt(dble(iph-1))
         j = i_el + (iph-2)*DimEl
-        hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
+        hv(i-MpiIshift) = hv(i-MpiIshift) + htmp*vin(j)
     endif
   end if
