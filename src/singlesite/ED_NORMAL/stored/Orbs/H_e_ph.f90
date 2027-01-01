@@ -23,48 +23,7 @@
         call sp_insert_element(spH0e_eph,htmp,i,i)
      end select
      !     
-     ! Off-Diagonal terms: Sum_iorb,jorb g_iorb,jorb cdg_iorb*c_jorb
-     ! UP spin
-     ! remark: iorb=jorb can't have simultaneously n=0 and n=1 (Jcondition)
-     do iorb=1,Norb
-        do jorb=1,Norb
-           Jcondition = &
-                (g_ph(iorb,jorb)/=zero) .AND. &
-                (Nup(jorb)==1) .AND. (Nup(iorb)==0)
-           if(Jcondition)then
-              call c(jorb,mup,k1,sg1)
-              call cdg(iorb,k1,k2,sg2)
-              jup  = binary_search(Hsector%H(1)%map,k2)
-              jdw  = idw
-              j   = jup + (jdw-1)*DimUp
-              htmp = g_ph(iorb,jorb)*sg1*sg2
-              !
-              call sp_insert_element(spH0e_eph,htmp,j,i)
-           endif
-        enddo
-     enddo
-     ! DW spin
-     ! remark: iorb=jorb can't have simultaneously n=0 and n=1 (Jcondition)
-     do iorb=1,Norb
-        do jorb=1,Norb
-           Jcondition = &
-                (g_ph(iorb,jorb)/=zero) .AND. &
-                (Ndw(jorb)==1) .AND. (Ndw(iorb)==0)
-           if (Jcondition) then
-              call c(jorb,mdw,k1,sg1)
-              call cdg(iorb,k1,k2,sg2)
-              jup  = iup
-              jdw  = binary_search(Hsector%H(2)%map,k2)
-              j   = jup + (jdw-1)*DimUp
-              htmp = g_ph(iorb,jorb)*sg1*sg2
-              !
-              call sp_insert_element(spH0e_eph,htmp,j,i)
-              !
-           endif
-              
-        enddo
-     enddo
-     !
+     ! Off-diagonal g_ph(a,b), a/=b, is not allowed with ed_total_ud=F (see build_Hv_sector_normal)
   enddo
 
   !Here we build the phononc part of the electron-phonon interaction: (b^+ + b)
