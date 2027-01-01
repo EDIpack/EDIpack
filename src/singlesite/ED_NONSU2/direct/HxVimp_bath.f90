@@ -9,7 +9,7 @@
            call cdg(ms,k1,k2,sg2)
            i_el = binary_search(Hsector%H(1)%map,k2)
            i = i_el + (iph-1)*DimEl
-           htmp = diag_hybr(1,iorb,kp)*sg1*sg2
+           htmp = conjg(diag_hybr(1,iorb,kp))*sg1*sg2
            hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
         endif
         if( (diag_hybr(1,iorb,kp)/=0d0) .AND. (ib(iorb)==0) .AND. (ib(ms)==1) )then
@@ -17,7 +17,7 @@
            call cdg(iorb,k1,k2,sg2)
            i_el=binary_search(Hsector%H(1)%map,k2)
            i = i_el + (iph-1)*DimEl
-           htmp = diag_hybr(1,iorb,kp)*sg1*sg2
+           htmp = conjg(diag_hybr(1,iorb,kp))*sg1*sg2
            hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
         endif
         !
@@ -27,7 +27,7 @@
            call cdg(ms+Ns,k1,k2,sg2)
            i_el=binary_search(Hsector%H(1)%map,k2)
            i = i_el + (iph-1)*DimEl
-           htmp=diag_hybr(Nspin,iorb,kp)*sg1*sg2
+           htmp=conjg(diag_hybr(Nspin,iorb,kp))*sg1*sg2
            hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
         endif
         if( (diag_hybr(Nspin,iorb,kp)/=0d0) .AND. (ib(iorb+Ns)==0) .AND. (ib(ms+Ns)==1) )then
@@ -35,7 +35,7 @@
            call cdg(iorb+Ns,k1,k2,sg2)
            i_el=binary_search(Hsector%H(1)%map,k2)
            i = i_el + (iph-1)*DimEl
-           htmp=diag_hybr(Nspin,iorb,kp)*sg1*sg2
+           htmp=conjg(diag_hybr(Nspin,iorb,kp))*sg1*sg2
            hv(j-MpiIshift) = hv(j-MpiIshift) + htmp*vin(i)
         endif
      enddo
